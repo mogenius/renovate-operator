@@ -245,7 +245,8 @@
           "additionalProperties": false,
           "properties": {
             "pullRequest": { "type": "array", "items": { "enum": ["edited", "merged", "closed", "reopened"] } },
-            "issues": { "type": "array", "items": { "enum": ["edited", "closed"] } }
+            "issues": { "type": "array", "items": { "enum": ["edited", "closed"] } },
+            "push": { "type": "array", "items": { "enum": ["defaultBranch"] } }
           }
         },
         "baseUrl": { "type": "string" },

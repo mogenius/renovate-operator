@@ -176,21 +176,25 @@ versions still accept it but log `env config has been migrated into dependencyDa
 
 ## Choosing which events trigger a run
 
-By default every supported platform event schedules a run. Events are grouped by kind; GitLab merge
-requests count as `pullRequest`:
+By default every supported pull request and issue event schedules a run; push events are opt-in.
+Events are grouped by kind; GitLab merge requests count as `pullRequest`:
 
-| Event | Fires when | Platforms |
-|---|---|---|
-| `pullRequest: edited` | a Renovate checkbox is ticked in the PR/MR description | all |
-| `pullRequest: merged` | any PR/MR is merged | all |
-| `pullRequest: closed` | a Renovate PR is closed without merging (GitHub: only with a ticked checkbox in its description) | GitHub, Gitea, Forgejo, Bitbucket |
-| `pullRequest: reopened` | a Renovate PR is reopened | Gitea, Forgejo |
-| `issues: edited` | a checkbox is ticked in the Dependency Dashboard | GitHub, GitLab, Gitea, Forgejo |
-| `issues: closed` | the Dependency Dashboard is closed with a checkbox ticked | GitHub |
+| Event                   | Fires when                                                                                       | Platforms                         |
+| ----------------------- | ------------------------------------------------------------------------------------------------ | --------------------------------- |
+| `pullRequest: edited`   | a Renovate checkbox is ticked in the PR/MR description                                           | all                               |
+| `pullRequest: merged`   | any PR/MR is merged                                                                              | all                               |
+| `pullRequest: closed`   | a Renovate PR is closed without merging (GitHub: only with a ticked checkbox in its description) | GitHub, Gitea, Forgejo, Bitbucket |
+| `pullRequest: reopened` | a Renovate PR is reopened                                                                        | Gitea, Forgejo                    |
+| `issues: edited`        | a checkbox is ticked in the Dependency Dashboard                                                 | GitHub, GitLab, Gitea, Forgejo    |
+| `issues: closed`        | the Dependency Dashboard is closed with a checkbox ticked                                        | GitHub                            |
+| `push: defaultBranch`   | a commit is pushed to the repository's default branch (opt-in)                                   | GitHub                            |
 
-To narrow this for the whole operator, set the Helm value `webhook.triggerOnEvent` (environment
-variable `WEBHOOK_TRIGGER_ON_EVENT`, as JSON). Left unset, every event triggers; `{}` turns off every
-platform event:
+`push` is never part of the default, because selecting it also subscribes the webhooks managed by
+[webhook sync](sync.md) to push events. See [GitHub push events](github.md#push-events-opt-in).
+
+To change this for the whole operator, set the Helm value `webhook.triggerOnEvent` (environment
+variable `WEBHOOK_TRIGGER_ON_EVENT`, as JSON). Left unset, every pull request and issue event
+triggers, but no push event; `{}` turns off every platform event:
 
 ```yaml
 webhook:

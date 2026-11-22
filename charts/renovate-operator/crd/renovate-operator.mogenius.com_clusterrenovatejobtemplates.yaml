@@ -4559,7 +4559,8 @@ spec:
                     description: |-
                       Platform events that trigger a Renovate run for the repository. When
                       set, replaces the operator-wide WEBHOOK_TRIGGER_ON_EVENT setting as a
-                      whole; when unset, that setting applies (default: every event).
+                      whole; when unset, that setting applies (default: every pullRequest and
+                      issues event, no push event).
                     properties:
                       issues:
                         items:
@@ -4581,6 +4582,15 @@ spec:
                           - merged
                           - closed
                           - reopened
+                          type: string
+                        type: array
+                      push:
+                        items:
+                          description: |-
+                            PushTriggerEvent is a push event that can trigger a Renovate run. Only
+                            GitHub push events are handled.
+                          enum:
+                          - defaultBranch
                           type: string
                         type: array
                     type: object

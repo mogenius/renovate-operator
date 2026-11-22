@@ -59,7 +59,7 @@ func newUnlabeledSecret(name string, data map[string][]byte) *corev1.Secret {
 func TestNewClientWithTokenRef_ExplicitKey(t *testing.T) {
 	secret := newSecret("webhook-token", map[string][]byte{"token": []byte("dedicated-token")})
 	cl := fake.NewClientBuilder().WithScheme(newTestScheme(t)).WithObjects(secret).Build()
-	factory := NewGitProviderClientFactory(cl, testPolicy())
+	factory := NewGitProviderClientFactory(cl, testPolicy(), api.DefaultWebhookTriggerEvents())
 
 	client, err := factory.NewClientWithTokenRef(context.Background(), newTestJob(), &api.RenovateSecretKeyReference{Name: "webhook-token", Key: "token"})
 	if err != nil {
@@ -77,7 +77,7 @@ func TestNewClientWithTokenRef_ExplicitKey(t *testing.T) {
 func TestNewClientWithTokenRef_FallsBackToCommonKeys(t *testing.T) {
 	secret := newSecret("webhook-token", map[string][]byte{"RENOVATE_TOKEN": []byte("common-key-token")})
 	cl := fake.NewClientBuilder().WithScheme(newTestScheme(t)).WithObjects(secret).Build()
-	factory := NewGitProviderClientFactory(cl, testPolicy())
+	factory := NewGitProviderClientFactory(cl, testPolicy(), api.DefaultWebhookTriggerEvents())
 
 	client, err := factory.NewClientWithTokenRef(context.Background(), newTestJob(), &api.RenovateSecretKeyReference{Name: "webhook-token"})
 	if err != nil {
@@ -91,7 +91,7 @@ func TestNewClientWithTokenRef_FallsBackToCommonKeys(t *testing.T) {
 func TestNewClientWithTokenRef_MissingKey(t *testing.T) {
 	secret := newSecret("webhook-token", map[string][]byte{"other": []byte("x")})
 	cl := fake.NewClientBuilder().WithScheme(newTestScheme(t)).WithObjects(secret).Build()
-	factory := NewGitProviderClientFactory(cl, testPolicy())
+	factory := NewGitProviderClientFactory(cl, testPolicy(), api.DefaultWebhookTriggerEvents())
 
 	if _, err := factory.NewClientWithTokenRef(context.Background(), newTestJob(), &api.RenovateSecretKeyReference{Name: "webhook-token", Key: "token"}); err == nil {
 		t.Fatal("expected error for missing secret key")
@@ -100,7 +100,7 @@ func TestNewClientWithTokenRef_MissingKey(t *testing.T) {
 
 func TestNewClientWithTokenRef_NilRef(t *testing.T) {
 	cl := fake.NewClientBuilder().WithScheme(newTestScheme(t)).Build()
-	factory := NewGitProviderClientFactory(cl, testPolicy())
+	factory := NewGitProviderClientFactory(cl, testPolicy(), api.DefaultWebhookTriggerEvents())
 
 	if _, err := factory.NewClientWithTokenRef(context.Background(), newTestJob(), nil); err == nil {
 		t.Fatal("expected error for nil secret reference")
@@ -110,7 +110,7 @@ func TestNewClientWithTokenRef_NilRef(t *testing.T) {
 func TestNewClientWithTokenRef_DeniesUnlabeledSecret(t *testing.T) {
 	secret := newUnlabeledSecret("db-credentials", map[string][]byte{"password": []byte("s3cret")})
 	cl := fake.NewClientBuilder().WithScheme(newTestScheme(t)).WithObjects(secret).Build()
-	factory := NewGitProviderClientFactory(cl, testPolicy())
+	factory := NewGitProviderClientFactory(cl, testPolicy(), api.DefaultWebhookTriggerEvents())
 
 	_, err := factory.NewClientWithTokenRef(context.Background(), newTestJob(), &api.RenovateSecretKeyReference{Name: "db-credentials", Key: "password"})
 	if err == nil {
@@ -130,7 +130,7 @@ func TestNewClientWithTokenRef_AllowsUnlabeledSecretWhenOptInDisabled(t *testing
 	cl := fake.NewClientBuilder().WithScheme(newTestScheme(t)).WithObjects(secret).Build()
 	p := testPolicy()
 	p.AllowUnlabeledSecretRefs = true
-	factory := NewGitProviderClientFactory(cl, p)
+	factory := NewGitProviderClientFactory(cl, p, api.DefaultWebhookTriggerEvents())
 
 	client, err := factory.NewClientWithTokenRef(context.Background(), newTestJob(), &api.RenovateSecretKeyReference{Name: "webhook-token", Key: "token"})
 	if err != nil {
@@ -146,7 +146,7 @@ func TestNewClient_JobSecretRefNeedsNoLabel(t *testing.T) {
 	// it is not an arbitrary-key read and deliberately does not require the label.
 	secret := newUnlabeledSecret("renovate-secret", map[string][]byte{"RENOVATE_TOKEN": []byte("platform-token")})
 	cl := fake.NewClientBuilder().WithScheme(newTestScheme(t)).WithObjects(secret).Build()
-	factory := NewGitProviderClientFactory(cl, testPolicy())
+	factory := NewGitProviderClientFactory(cl, testPolicy(), api.DefaultWebhookTriggerEvents())
 
 	client, err := factory.NewClient(context.Background(), newTestJob())
 	if err != nil {
@@ -160,7 +160,7 @@ func TestNewClient_JobSecretRefNeedsNoLabel(t *testing.T) {
 func TestNewClientWithTokenRef_DeniesForeignEndpoint(t *testing.T) {
 	secret := newSecret("webhook-token", map[string][]byte{"token": []byte("dedicated-token")})
 	cl := fake.NewClientBuilder().WithScheme(newTestScheme(t)).WithObjects(secret).Build()
-	factory := NewGitProviderClientFactory(cl, testPolicy())
+	factory := NewGitProviderClientFactory(cl, testPolicy(), api.DefaultWebhookTriggerEvents())
 
 	job := newTestJob()
 	job.Spec.Provider.Endpoint = "https://attacker.example.net"
@@ -177,7 +177,7 @@ func TestNewClientWithTokenRef_DeniesForeignEndpoint(t *testing.T) {
 func TestNewClient_DeniesForeignEndpoint(t *testing.T) {
 	secret := newSecret("renovate-secret", map[string][]byte{"RENOVATE_TOKEN": []byte("platform-token")})
 	cl := fake.NewClientBuilder().WithScheme(newTestScheme(t)).WithObjects(secret).Build()
-	factory := NewGitProviderClientFactory(cl, testPolicy())
+	factory := NewGitProviderClientFactory(cl, testPolicy(), api.DefaultWebhookTriggerEvents())
 
 	job := newTestJob()
 	job.Spec.Provider.Endpoint = "https://attacker.example.net"
@@ -190,7 +190,7 @@ func TestNewClient_DeniesForeignEndpoint(t *testing.T) {
 func TestNewClient_AllowsAllowlistedEndpoint(t *testing.T) {
 	secret := newSecret("renovate-secret", map[string][]byte{"RENOVATE_TOKEN": []byte("platform-token")})
 	cl := fake.NewClientBuilder().WithScheme(newTestScheme(t)).WithObjects(secret).Build()
-	factory := NewGitProviderClientFactory(cl, testPolicy())
+	factory := NewGitProviderClientFactory(cl, testPolicy(), api.DefaultWebhookTriggerEvents())
 
 	// newTestJob leaves the endpoint empty, which resolves to api.github.com.
 	client, err := factory.NewClient(context.Background(), newTestJob())

@@ -252,7 +252,8 @@ type RenovateWebhook struct {
 	BaseURL string `json:"baseUrl,omitempty"`
 	// Platform events that trigger a Renovate run for the repository. When
 	// set, replaces the operator-wide WEBHOOK_TRIGGER_ON_EVENT setting as a
-	// whole; when unset, that setting applies (default: every event).
+	// whole; when unset, that setting applies (default: every pullRequest and
+	// issues event, no push event).
 	// +optional
 	TriggerOnEvent *WebhookTriggerEvents `json:"triggerOnEvent,omitempty"`
 	Authentication *RenovateWebhookAuth  `json:"authentication,omitempty"`
@@ -493,6 +494,7 @@ func (in *RenovateJobSpec) DeepCopyInto(out *RenovateJobSpec) {
 			out.Webhook.TriggerOnEvent = &WebhookTriggerEvents{
 				PullRequest: append([]PullRequestTriggerEvent(nil), in.Webhook.TriggerOnEvent.PullRequest...),
 				Issues:      append([]IssueTriggerEvent(nil), in.Webhook.TriggerOnEvent.Issues...),
+				Push:        append([]PushTriggerEvent(nil), in.Webhook.TriggerOnEvent.Push...),
 			}
 		}
 		if in.Webhook.Authentication != nil {
