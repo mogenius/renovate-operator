@@ -19,11 +19,17 @@ func TestParseWebhookTriggerEvents(t *testing.T) {
 		}},
 		{value: `{"pullRequest":["pushed"]}`, wantErr: true},
 		{value: `{"issues":["merged"]}`, wantErr: true},
-		{value: `{"push":["defaultBranch"]}`, wantErr: true},
+		{value: `{"push":["defaultBranch"]}`, want: WebhookTriggerEvents{
+			Push: []PushTriggerEvent{PushDefaultBranch},
+		}},
+		{value: `{"push":["anyBranch"]}`, wantErr: true},
 		{value: `pullRequest.merged`, wantErr: true},
 		{value: `null`, wantErr: true},
 		{value: `{"pullRequest":["edited"]} junk`, wantErr: true},
 		{value: `{} {}`, wantErr: true},
+	}
+	if len(DefaultWebhookTriggerEvents().Push) != 0 {
+		t.Error("push must stay opt-in: the default changes the subscription of every managed hook")
 	}
 	for _, tt := range tests {
 		t.Run(tt.value, func(t *testing.T) {

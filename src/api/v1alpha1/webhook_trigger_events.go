@@ -37,6 +37,16 @@ const (
 	IssueClosed IssueTriggerEvent = "closed"
 )
 
+// PushTriggerEvent is a push event that can trigger a Renovate run. Only
+// GitHub push events are handled.
+// +kubebuilder:validation:Enum=defaultBranch
+type PushTriggerEvent string
+
+const (
+	// a commit was pushed to the repository's default branch
+	PushDefaultBranch PushTriggerEvent = "defaultBranch"
+)
+
 // WebhookTriggerEvents selects the platform events that trigger a Renovate
 // run. An omitted list triggers on none of its events.
 type WebhookTriggerEvents struct {
@@ -44,15 +54,20 @@ type WebhookTriggerEvents struct {
 	PullRequest []PullRequestTriggerEvent `json:"pullRequest,omitempty"`
 	// +optional
 	Issues []IssueTriggerEvent `json:"issues,omitempty"`
+	// +optional
+	Push []PushTriggerEvent `json:"push,omitempty"`
 }
 
 var (
 	allPullRequestTriggerEvents = []PullRequestTriggerEvent{PullRequestEdited, PullRequestMerged, PullRequestClosed, PullRequestReopened}
 	allIssueTriggerEvents       = []IssueTriggerEvent{IssueEdited, IssueClosed}
+	allPushTriggerEvents        = []PushTriggerEvent{PushDefaultBranch}
 )
 
-// DefaultWebhookTriggerEvents returns every event, the behavior before
-// triggers became configurable.
+// DefaultWebhookTriggerEvents returns every pull request and issue event, the
+// behavior before triggers became configurable. Push events are opt-in:
+// webhook sync subscribes managed hooks to push only when it is selected, so
+// a default including it would rewrite every existing hook on upgrade.
 func DefaultWebhookTriggerEvents() WebhookTriggerEvents {
 	return WebhookTriggerEvents{
 		PullRequest: slices.Clone(allPullRequestTriggerEvents),
@@ -62,7 +77,7 @@ func DefaultWebhookTriggerEvents() WebhookTriggerEvents {
 
 // ParseWebhookTriggerEvents reads the WEBHOOK_TRIGGER_ON_EVENT value, a JSON
 // object such as {"pullRequest":["edited"],"issues":["edited"]}. Empty means
-// every event.
+// DefaultWebhookTriggerEvents.
 func ParseWebhookTriggerEvents(value string) (WebhookTriggerEvents, error) {
 	if value == "" {
 		return DefaultWebhookTriggerEvents(), nil
@@ -97,5 +112,19 @@ func (e WebhookTriggerEvents) Validate() error {
 			return fmt.Errorf("unknown issues event %q, expected one of %v", ev, allIssueTriggerEvents)
 		}
 	}
+	for _, ev := range e.Push {
+		if !slices.Contains(allPushTriggerEvents, ev) {
+			return fmt.Errorf("unknown push event %q, expected one of %v", ev, allPushTriggerEvents)
+		}
+	}
 	return nil
+}
+
+// TriggerEvents returns the events that trigger a run for a job with this
+// webhook block: its own triggerOnEvent when set, otherwise operatorWide.
+func (w *RenovateWebhook) TriggerEvents(operatorWide WebhookTriggerEvents) WebhookTriggerEvents {
+	if w == nil || w.TriggerOnEvent == nil {
+		return operatorWide
+	}
+	return *w.TriggerOnEvent
 }

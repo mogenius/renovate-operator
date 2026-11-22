@@ -42,6 +42,18 @@ tests:
         name: WEBHOOK_TRIGGER_ON_EVENT
         value: '{"issues":["edited"],"pullRequest":["edited","merged"]}'
 
+- it: Renders the push event
+  set:
+    webhook.enabled: true
+    webhook.triggerOnEvent:
+      push: [defaultBranch]
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: WEBHOOK_TRIGGER_ON_EVENT
+        value: '{"push":["defaultBranch"]}'
+
 - it: Rejects unknown events
   set:
     webhook.enabled: true
