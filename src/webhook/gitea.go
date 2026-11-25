@@ -100,12 +100,15 @@ func (s *Server) giteaWebhook(w http.ResponseWriter, r *http.Request) {
 	project := payload.Repository.FullName
 
 	checker := buildAuthCheckerFromRequest(r, body, s.manager)
-	jobId, err := FindAndAuthenticateJob(ctx, s.manager, namespace, jobName, project, checker)
+	jobId, job, err := FindAndAuthenticateJob(ctx, s.manager, namespace, jobName, project, checker)
 	if err != nil {
 		s.recordResolverAuthFailure(ctx, provider, err, signatureWasUsed(r))
 		metricStore.IncWebhookRequest(ctx, provider, "rejected")
 		s.logger.Info("webhook resolve failed", "event", event, "project", project, "error", err)
 		s.handleResolverError(w, err)
+		return
+	}
+	if s.ignoreTriggerEvent(ctx, w, provider, job, giteaTriggerEvent(event, &payload)) {
 		return
 	}
 
@@ -146,7 +149,7 @@ func isValidGiteaEvent(event string, payload *GiteaEvent) (bool, string) {
 		if payload.PullRequest == nil {
 			return false, "no pull request in payload"
 		}
-		if payload.PullRequest.Merged {
+		if isGiteaMergeEvent(event, payload) {
 			return true, ""
 		}
 		if payload.PullRequest.Body == "" {
@@ -169,5 +172,27 @@ func isValidGiteaEvent(event string, payload *GiteaEvent) (bool, string) {
 
 	default:
 		return false, "unsupported event type: " + event
+	}
+}
+
+// isGiteaMergeEvent is the close of a merged pull request; later edits of a
+// merged pull request carry merged=true too.
+func isGiteaMergeEvent(event string, payload *GiteaEvent) bool {
+	return event == "pull_request" && payload.Action == "closed" && payload.PullRequest != nil && payload.PullRequest.Merged
+}
+
+// giteaTriggerEvent normalizes an event that passed isValidGiteaEvent.
+func giteaTriggerEvent(event string, payload *GiteaEvent) triggerEvent {
+	switch {
+	case event == "issues":
+		return triggerEvent{issue: api.IssueEdited}
+	case isGiteaMergeEvent(event, payload):
+		return triggerEvent{pullRequest: api.PullRequestMerged}
+	case payload.Action == "closed":
+		return triggerEvent{pullRequest: api.PullRequestClosed}
+	case payload.Action == "reopened":
+		return triggerEvent{pullRequest: api.PullRequestReopened}
+	default:
+		return triggerEvent{pullRequest: api.PullRequestEdited}
 	}
 }

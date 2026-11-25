@@ -72,12 +72,15 @@ func (s *Server) gitLabWebhook(w http.ResponseWriter, r *http.Request) {
 	project := payload.Project.PathWithNamespace
 
 	checker := buildAuthCheckerFromRequest(r, body, s.manager)
-	jobId, err := FindAndAuthenticateJob(ctx, s.manager, namespace, jobName, project, checker)
+	jobId, job, err := FindAndAuthenticateJob(ctx, s.manager, namespace, jobName, project, checker)
 	if err != nil {
 		s.recordResolverAuthFailure(ctx, provider, err, signatureWasUsed(r))
 		metricStore.IncWebhookRequest(ctx, provider, "rejected")
 		s.logger.Info("webhook resolve failed", "project", project, "error", err)
 		s.handleResolverError(w, err)
+		return
+	}
+	if s.ignoreTriggerEvent(ctx, w, provider, job, gitLabTriggerEvent(&payload)) {
 		return
 	}
 
@@ -105,7 +108,7 @@ func isValidGitLabEvent(payload *GitLabEvent) (bool, string) {
 		return false, "object kind is not merge_request or issue"
 	}
 
-	if payload.ObjectKind == "merge_request" && payload.ObjectAttributes.Action == "merge" {
+	if isGitLabMergeEvent(payload) {
 		return true, ""
 	}
 
@@ -121,4 +124,20 @@ func isValidGitLabEvent(payload *GitLabEvent) (bool, string) {
 		return false, "not a valid renovate checkbox change"
 	}
 	return true, ""
+}
+
+func isGitLabMergeEvent(payload *GitLabEvent) bool {
+	return payload.ObjectKind == "merge_request" && payload.ObjectAttributes.Action == "merge"
+}
+
+// gitLabTriggerEvent normalizes an event that passed isValidGitLabEvent.
+func gitLabTriggerEvent(payload *GitLabEvent) triggerEvent {
+	switch {
+	case isGitLabMergeEvent(payload):
+		return triggerEvent{pullRequest: api.PullRequestMerged}
+	case payload.ObjectKind == "merge_request":
+		return triggerEvent{pullRequest: api.PullRequestEdited}
+	default:
+		return triggerEvent{issue: api.IssueEdited}
+	}
 }
