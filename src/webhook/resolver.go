@@ -39,7 +39,8 @@ type credentialValidator interface {
 // namespace and jobName are optional filters; pass empty string to skip each filter.
 // The function lists all RenovateJobs, applies filters, then tries to authenticate against each
 // candidate: jobs with authentication disabled pass automatically; jobs with authentication enabled
-// require checker to return true. Returns the first authenticated candidate.
+// require checker to return true. Returns the first authenticated candidate and its effective spec
+// (the stored spec if its templateRef can't be resolved).
 //
 // Returns ErrNoMatchingJob when no job matches the filters, ErrAuthenticationFailed when
 // candidates exist but none pass authentication. When a checker failed with an error rather
@@ -52,23 +53,24 @@ func FindAndAuthenticateJob(
 	jobName string,
 	project string,
 	checker AuthChecker,
-) (crdmanager.RenovateJobIdentifier, error) {
+) (crdmanager.RenovateJobIdentifier, *api.RenovateJob, error) {
 	jobs, err := manager.ListEffectiveRenovateJobsFull(ctx)
 	if err != nil {
-		return crdmanager.RenovateJobIdentifier{}, err
+		return crdmanager.RenovateJobIdentifier{}, nil, err
 	}
 
 	candidates := filterCandidates(ctx, manager, jobs, namespace, jobName, project)
 	if len(candidates) == 0 {
-		return crdmanager.RenovateJobIdentifier{}, ErrNoMatchingJob
+		return crdmanager.RenovateJobIdentifier{}, nil, ErrNoMatchingJob
 	}
 
 	var checkErrs []error
-	for _, job := range candidates {
+	for i := range candidates {
+		job := candidates[i]
 		id := crdmanager.RenovateJobIdentifier{Name: job.Name, Namespace: job.Namespace}
 
 		if job.Spec.Webhook.Authentication == nil || !job.Spec.Webhook.Authentication.Enabled {
-			return id, nil
+			return id, &job, nil
 		}
 		if checker == nil {
 			continue
@@ -81,13 +83,13 @@ func FindAndAuthenticateJob(
 		if !ok {
 			continue
 		}
-		return id, nil
+		return id, &job, nil
 	}
 
 	if len(checkErrs) > 0 {
-		return crdmanager.RenovateJobIdentifier{}, fmt.Errorf("%w: %w", ErrAuthenticationFailed, errors.Join(checkErrs...))
+		return crdmanager.RenovateJobIdentifier{}, nil, fmt.Errorf("%w: %w", ErrAuthenticationFailed, errors.Join(checkErrs...))
 	}
-	return crdmanager.RenovateJobIdentifier{}, ErrAuthenticationFailed
+	return crdmanager.RenovateJobIdentifier{}, nil, ErrAuthenticationFailed
 }
 
 type jobGetter interface {

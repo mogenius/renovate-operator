@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -32,6 +33,49 @@ type Server struct {
 	server           *http.Server
 	installationSets client.Client
 	policy           policy.Policy
+	// operator-wide trigger events for jobs that leave
+	// spec.webhook.triggerOnEvent unset; nil means every event
+	triggerEvents *api.WebhookTriggerEvents
+}
+
+// WithTriggerEvents sets the trigger events for jobs that leave
+// spec.webhook.triggerOnEvent unset.
+func (s *Server) WithTriggerEvents(events api.WebhookTriggerEvents) *Server {
+	s.triggerEvents = &events
+	return s
+}
+
+// triggerEvent is a platform event normalized across providers, e.g.
+// pullRequest/merged for a merged GitLab merge request.
+type triggerEvent struct {
+	pullRequest api.PullRequestTriggerEvent
+	issue       api.IssueTriggerEvent
+}
+
+func (e triggerEvent) String() string {
+	if e.pullRequest != "" {
+		return "pullRequest." + string(e.pullRequest)
+	}
+	return "issues." + string(e.issue)
+}
+
+// ignoreTriggerEvent answers the request and returns true when ev must not
+// trigger job, given its effective spec.
+func (s *Server) ignoreTriggerEvent(ctx context.Context, w http.ResponseWriter, provider string, job *api.RenovateJob, ev triggerEvent) bool {
+	allowed := s.triggerEvents
+	if job.Spec.Webhook != nil && job.Spec.Webhook.TriggerOnEvent != nil {
+		allowed = job.Spec.Webhook.TriggerOnEvent
+	}
+	if allowed == nil ||
+		(ev.pullRequest != "" && slices.Contains(allowed.PullRequest, ev.pullRequest)) ||
+		(ev.issue != "" && slices.Contains(allowed.Issues, ev.issue)) {
+		return false
+	}
+	reason := "trigger event disabled: " + ev.String()
+	metricStore.IncWebhookRequest(ctx, provider, "ignored")
+	s.logger.Info("ignoring "+provider+" webhook event", "reason", reason, "renovateJob", job.Name, "namespace", job.Namespace)
+	s.writeJSON(w, http.StatusOK, map[string]string{"message": "event ignored", "reason": reason})
+	return true
 }
 
 // webhookProcessingTimeout bounds how long a delivery is processed once received, whether or
@@ -141,7 +185,7 @@ func (s *Server) runRenovate(w http.ResponseWriter, r *http.Request) {
 	if all {
 		jobId, err = AuthenticateJobForAllProjects(ctx, s.manager, namespace, jobName, checker)
 	} else {
-		jobId, err = FindAndAuthenticateJob(ctx, s.manager, namespace, jobName, project, checker)
+		jobId, _, err = FindAndAuthenticateJob(ctx, s.manager, namespace, jobName, project, checker)
 	}
 	if err != nil {
 		s.recordResolverAuthFailure(ctx, provider, err, signatureWasUsed(r))

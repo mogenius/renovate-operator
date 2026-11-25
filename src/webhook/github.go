@@ -78,12 +78,15 @@ func (s *Server) githubWebhook(w http.ResponseWriter, r *http.Request) {
 	project := payload.Repository.FullName
 
 	checker := buildAuthCheckerFromRequest(r, body, s.manager)
-	jobId, err := FindAndAuthenticateJob(ctx, s.manager, namespace, jobName, project, checker)
+	jobId, job, err := FindAndAuthenticateJob(ctx, s.manager, namespace, jobName, project, checker)
 	if err != nil {
 		s.recordResolverAuthFailure(ctx, provider, err, signatureWasUsed(r))
 		metricStore.IncWebhookRequest(ctx, provider, "rejected")
 		s.logger.Info("webhook resolve failed", "project", project, "error", err)
 		s.handleResolverError(w, err)
+		return
+	}
+	if s.ignoreTriggerEvent(ctx, w, provider, job, gitHubTriggerEvent(&payload)) {
 		return
 	}
 
@@ -115,7 +118,7 @@ func isValidGitHubEvent(payload *GitHubEvent) (bool, string) {
 		return false, "event is neither pull request nor issue"
 	}
 
-	if payload.PullRequest != nil && payload.PullRequest.Merged {
+	if isGitHubMergeEvent(payload) {
 		return true, ""
 	}
 
@@ -135,4 +138,26 @@ func isValidGitHubEvent(payload *GitHubEvent) (bool, string) {
 		return false, "not a valid renovate checkbox change"
 	}
 	return true, ""
+}
+
+// isGitHubMergeEvent is the close of a merged pull request; later edits of a
+// merged pull request carry merged=true too.
+func isGitHubMergeEvent(payload *GitHubEvent) bool {
+	return payload.Action == "closed" && payload.PullRequest != nil && payload.PullRequest.Merged
+}
+
+// gitHubTriggerEvent normalizes an event that passed isValidGitHubEvent.
+func gitHubTriggerEvent(payload *GitHubEvent) triggerEvent {
+	switch {
+	case isGitHubMergeEvent(payload):
+		return triggerEvent{pullRequest: api.PullRequestMerged}
+	case payload.PullRequest != nil && payload.Action == "closed":
+		return triggerEvent{pullRequest: api.PullRequestClosed}
+	case payload.PullRequest != nil:
+		return triggerEvent{pullRequest: api.PullRequestEdited}
+	case payload.Action == "closed":
+		return triggerEvent{issue: api.IssueClosed}
+	default:
+		return triggerEvent{issue: api.IssueEdited}
+	}
 }

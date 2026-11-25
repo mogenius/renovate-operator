@@ -24,6 +24,9 @@ import (
 // Deliveries are authenticated via the hook secret, which Bitbucket uses to
 // sign the payload into the X-Hub-Signature header (sha256=<hmac>).
 
+// bitbucketEventMerged is Bitbucket's event key for a merged pull request.
+const bitbucketEventMerged = "pullrequest:fulfilled"
+
 type BitbucketEvent struct {
 	PullRequest *BitbucketPullRequest `json:"pullrequest,omitempty"`
 	Repository  BitbucketRepository   `json:"repository"`
@@ -79,12 +82,15 @@ func (s *Server) bitbucketWebhook(w http.ResponseWriter, r *http.Request) {
 	project := payload.Repository.FullName
 
 	checker := buildAuthCheckerFromRequest(r, body, s.manager)
-	jobId, err := FindAndAuthenticateJob(ctx, s.manager, namespace, jobName, project, checker)
+	jobId, job, err := FindAndAuthenticateJob(ctx, s.manager, namespace, jobName, project, checker)
 	if err != nil {
 		s.recordResolverAuthFailure(ctx, provider, err, signatureWasUsed(r))
 		metricStore.IncWebhookRequest(ctx, provider, "rejected")
 		s.logger.Info("webhook resolve failed", "event", event, "project", project, "error", err)
 		s.handleResolverError(w, err)
+		return
+	}
+	if s.ignoreTriggerEvent(ctx, w, provider, job, bitbucketTriggerEvent(event)) {
 		return
 	}
 
@@ -113,7 +119,7 @@ func isValidBitbucketEvent(event string, payload *BitbucketEvent) (bool, string)
 		if payload.PullRequest == nil {
 			return false, "no pull request in payload"
 		}
-		if event == "pullrequest:fulfilled" {
+		if event == bitbucketEventMerged {
 			return true, ""
 		}
 		if !isRenovateContent(payload.PullRequest.Description) {
@@ -128,5 +134,17 @@ func isValidBitbucketEvent(event string, payload *BitbucketEvent) (bool, string)
 
 	default:
 		return false, "unsupported event type: " + event
+	}
+}
+
+// bitbucketTriggerEvent normalizes an event that passed isValidBitbucketEvent.
+func bitbucketTriggerEvent(event string) triggerEvent {
+	switch event {
+	case bitbucketEventMerged:
+		return triggerEvent{pullRequest: api.PullRequestMerged}
+	case "pullrequest:rejected":
+		return triggerEvent{pullRequest: api.PullRequestClosed}
+	default:
+		return triggerEvent{pullRequest: api.PullRequestEdited}
 	}
 }

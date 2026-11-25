@@ -234,7 +234,7 @@ func TestFindAndAuthenticateJob(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			lister := &mockJobLister{entries: tt.entries, err: tt.listerErr}
 
-			id, err := FindAndAuthenticateJob(context.Background(), lister, tt.namespace, tt.jobName, tt.project, tt.checker)
+			id, _, err := FindAndAuthenticateJob(context.Background(), lister, tt.namespace, tt.jobName, tt.project, tt.checker)
 
 			if tt.wantErr != nil {
 				if err == nil {
@@ -269,7 +269,7 @@ func TestFindAndAuthenticateJobKeepsCheckerErrorCause(t *testing.T) {
 		makeEntry("job2", "ns1", true, true, "org/repo"),
 	}}
 
-	_, err := FindAndAuthenticateJob(context.Background(), lister, "", "", "org/repo", errorChecker)
+	_, _, err := FindAndAuthenticateJob(context.Background(), lister, "", "", "org/repo", errorChecker)
 	if !errors.Is(err, ErrAuthenticationFailed) {
 		t.Fatalf("expected ErrAuthenticationFailed, got %v", err)
 	}
@@ -279,7 +279,7 @@ func TestFindAndAuthenticateJobKeepsCheckerErrorCause(t *testing.T) {
 		}
 	}
 
-	_, err = FindAndAuthenticateJob(context.Background(), lister, "", "", "org/repo", failingChecker)
+	_, _, err = FindAndAuthenticateJob(context.Background(), lister, "", "", "org/repo", failingChecker)
 	if err != ErrAuthenticationFailed {
 		t.Errorf("a plain mismatch should return the bare sentinel, got %v", err)
 	}
