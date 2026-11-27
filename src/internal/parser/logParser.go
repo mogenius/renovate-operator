@@ -1,7 +1,7 @@
 package parser
 
 import (
-	"bufio"
+	"cmp"
 	"encoding/json"
 	"regexp"
 	"sort"
@@ -25,6 +25,7 @@ const MaxAbandonedDependencies = 50
 
 // abandonedStatsMsg is the debug line Renovate logs once per repository when
 // abandonmentThreshold flagged packages; its fields are {datasource: {package: lastRelease}}.
+// Without debug logs the same packages are read from the "Printing report" line.
 const abandonedStatsMsg = "Abandoned package statistics"
 
 // renovateResultRepositoryChanged is Renovate's "Repository finished" result when it
@@ -103,15 +104,34 @@ type branchesInfoEntry struct {
 	BranchesInfo []branchSummaryItem `json:"branchesInformation"`
 }
 
+// reportDependency picks the fields of a looked-up dependency in the report that
+// identify it and carry Renovate's abandonmentThreshold verdict.
+type reportDependency struct {
+	Datasource  string `json:"datasource"`
+	PackageName string `json:"packageName"`
+	DepName     string `json:"depName"`
+	IsAbandoned bool   `json:"isAbandoned"`
+}
+
 // reportRepositoryItem represents a single repository in the "Printing report" final report.
 type reportRepositoryItem struct {
 	Branches []branchSummaryItem `json:"branches"`
+	// PackageFiles is keyed by manager and holds the dependencies after lookup — the
+	// data Renovate's Dependency Dashboard reads. It is empty when the run stopped
+	// before the lookup finished.
+	PackageFiles map[string][]struct {
+		Deps []reportDependency `json:"deps"`
+	} `json:"packageFiles"`
 }
 
-// reportEntry is a targeted partial-unmarshal struct for "Printing report" messages
-// produced when RENOVATE_REPORT_TYPE=logging is set.
+// reportMsg is the message of the line carrying Renovate's final report.
+const reportMsg = "Printing report"
+
+// reportEntry is the "Printing report" line produced when RENOVATE_REPORT_TYPE=logging
+// is set. It embeds the log envelope so the line, the longest in the log, is decoded
+// once instead of once for the envelope and again for the report.
 type reportEntry struct {
-	Msg    string `json:"msg"`
+	renovateLogEntry
 	Report struct {
 		Repositories map[string]reportRepositoryItem `json:"repositories"`
 	} `json:"report"`
@@ -151,17 +171,25 @@ func ParseRenovateLogs(logs string) *LogParseResult {
 	seenMessages := make(map[string]bool)
 	issuesTruncated := false
 	abandoned := make(map[string]bool)
+	reportAbandoned := make(map[string]bool)
+	hasReportedDeps := false
 
-	scanner := bufio.NewScanner(strings.NewReader(logs))
-	scanner.Buffer(make([]byte, 64*1024), 1024*1024) // 64KB initial, 1MB max
-	for scanner.Scan() {
-		line := scanner.Text()
-		if line == "" {
-			continue
-		}
-
+	// strings.Lines has no line length limit: the report and debug lines carrying every
+	// dependency can exceed bufio.Scanner's buffer, which would end the scan early.
+	for line := range strings.Lines(logs) {
+		// Convert once: every json.Unmarshal of a string line would copy it again.
+		data := []byte(line)
 		var entry renovateLogEntry
-		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+		var rpt *reportEntry
+		var err error
+		if strings.Contains(line, reportMsg) {
+			rpt = &reportEntry{}
+			err = json.Unmarshal(data, rpt)
+			entry = rpt.renovateLogEntry
+		} else {
+			err = json.Unmarshal(data, &entry)
+		}
+		if err != nil {
 			// Line is not valid JSON, skip it
 			continue
 		}
@@ -204,11 +232,11 @@ func ParseRenovateLogs(logs string) *LogParseResult {
 		// Dispatch by message type (mutually exclusive)
 		switch {
 		case entry.Msg == abandonedStatsMsg:
-			collectAbandoned(line, abandoned)
+			collectAbandoned(data, abandoned)
 
 		case entry.Msg == "Repository finished":
 			var finished repositoryFinishedEntry
-			if err := json.Unmarshal([]byte(line), &finished); err == nil {
+			if err := json.Unmarshal(data, &finished); err == nil {
 				switch finished.Result {
 				case "disabled-by-config":
 					result.RenovateResultStatus = new("Disabled")
@@ -232,7 +260,7 @@ func ParseRenovateLogs(logs string) *LogParseResult {
 
 		case entry.Msg == "Creating PR":
 			var pr prCreatingEntry
-			if err := json.Unmarshal([]byte(line), &pr); err == nil && pr.Branch != "" {
+			if err := json.Unmarshal(data, &pr); err == nil && pr.Branch != "" {
 				detail := getOrCreateDetail(branchMap, pr.Branch)
 				detail.Action = api.PRActionCreated
 				if pr.PRTitle != "" {
@@ -246,7 +274,7 @@ func ParseRenovateLogs(logs string) *LogParseResult {
 			if matches := prNumberRegex.FindStringSubmatch(entry.Msg); len(matches) == 2 {
 				if num, err := strconv.Atoi(matches[1]); err == nil {
 					var unch prUnchangedEntry
-					if err := json.Unmarshal([]byte(line), &unch); err == nil && unch.Branch != "" {
+					if err := json.Unmarshal(data, &unch); err == nil && unch.Branch != "" {
 						detail := getOrCreateDetail(branchMap, unch.Branch)
 						detail.Action = api.PRActionUnchanged
 						detail.Number = num
@@ -256,7 +284,7 @@ func ParseRenovateLogs(logs string) *LogParseResult {
 
 		case entry.Msg == "git push":
 			var gp gitPushEntry
-			if err := json.Unmarshal([]byte(line), &gp); err == nil && gp.Branch != "" {
+			if err := json.Unmarshal(data, &gp); err == nil && gp.Branch != "" {
 				for _, msg := range gp.Result.RemoteMessages.All {
 					if matches := prURLRegex.FindStringSubmatch(msg); len(matches) == 2 {
 						detail := getOrCreateDetail(branchMap, gp.Branch)
@@ -270,7 +298,7 @@ func ParseRenovateLogs(logs string) *LogParseResult {
 
 		case entry.Msg == "PR created":
 			var pc prResultEntry
-			if err := json.Unmarshal([]byte(line), &pc); err == nil && pc.Branch != "" && pc.PR > 0 {
+			if err := json.Unmarshal(data, &pc); err == nil && pc.Branch != "" && pc.PR > 0 {
 				detail := getOrCreateDetail(branchMap, pc.Branch)
 				detail.Number = pc.PR
 				detail.Action = api.PRActionCreated
@@ -281,7 +309,7 @@ func ParseRenovateLogs(logs string) *LogParseResult {
 
 		case entry.Msg == "PR updated":
 			var pu prResultEntry
-			if err := json.Unmarshal([]byte(line), &pu); err == nil && pu.Branch != "" && pu.PR > 0 {
+			if err := json.Unmarshal(data, &pu); err == nil && pu.Branch != "" && pu.PR > 0 {
 				detail := getOrCreateDetail(branchMap, pu.Branch)
 				detail.Number = pu.PR
 				detail.Action = api.PRActionUpdated
@@ -292,7 +320,7 @@ func ParseRenovateLogs(logs string) *LogParseResult {
 
 		case entry.Msg == "PR automerged":
 			var pc prResultEntry
-			if err := json.Unmarshal([]byte(line), &pc); err == nil && pc.Branch != "" {
+			if err := json.Unmarshal(data, &pc); err == nil && pc.Branch != "" {
 				detail := getOrCreateDetail(branchMap, pc.Branch)
 				detail.Action = api.PRActionAutomerged
 				if pc.PR > 0 {
@@ -305,18 +333,27 @@ func ParseRenovateLogs(logs string) *LogParseResult {
 
 		case entry.Msg == "branches info extended":
 			var bi branchesInfoEntry
-			if err := json.Unmarshal([]byte(line), &bi); err == nil {
+			if err := json.Unmarshal(data, &bi); err == nil {
 				for _, b := range bi.BranchesInfo {
 					applyBranchSummary(branchMap, b, isActiveBranchResult(b.Result, b.PRNo))
 				}
 			}
 
-		case entry.Msg == "Printing report":
-			var rpt reportEntry
-			if err := json.Unmarshal([]byte(line), &rpt); err == nil {
+		case entry.Msg == reportMsg:
+			if rpt != nil {
 				for _, repo := range rpt.Report.Repositories {
 					for _, b := range repo.Branches {
 						applyBranchSummary(branchMap, b, isActiveBranchResult(b.Result, b.PRNo))
+					}
+					for _, packageFiles := range repo.PackageFiles {
+						hasReportedDeps = true
+						for _, packageFile := range packageFiles {
+							for _, dep := range packageFile.Deps {
+								if dep.IsAbandoned {
+									reportAbandoned[dep.Datasource+"/"+cmp.Or(dep.PackageName, dep.DepName)] = true
+								}
+							}
+						}
 					}
 				}
 			}
@@ -339,8 +376,17 @@ func ParseRenovateLogs(logs string) *LogParseResult {
 		}
 		if hasDebugLog {
 			logIssues.HasConfigMigration = &hasConfigMigration
-			// Renovate only logs the statistics line when something is abandoned,
-			// so with debug logs present its absence means zero.
+		}
+		// Abandonment is known at any log level from the report's looked-up
+		// dependencies, and at debug level from the statistics line, which Renovate
+		// only logs when something is abandoned (so its absence means zero). Prefer
+		// the statistics line over merging: it covers every base branch and names
+		// packages as looked up, which packageRules overrides can make differ from
+		// the report's names.
+		if len(abandoned) == 0 {
+			abandoned = reportAbandoned
+		}
+		if hasDebugLog || hasReportedDeps {
 			logIssues.AbandonedCount = new(len(abandoned))
 			logIssues.AbandonedDependencies = sortedCapped(abandoned, MaxAbandonedDependencies)
 		}
@@ -354,9 +400,9 @@ func ParseRenovateLogs(logs string) *LogParseResult {
 // "Abandoned package statistics" line. Bunyan merges the report into the top
 // level of the log object, so datasources are the fields whose value is an
 // object of strings; metadata fields (name, time, logContext, ...) are scalars.
-func collectAbandoned(line string, into map[string]bool) {
+func collectAbandoned(line []byte, into map[string]bool) {
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(line), &fields); err != nil {
+	if err := json.Unmarshal(line, &fields); err != nil {
 		return
 	}
 	for datasource, raw := range fields {
