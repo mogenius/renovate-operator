@@ -19,6 +19,8 @@ var ownedKeys = map[string]string{
 	"LabelInstallationID":                  LabelInstallationID,
 	"TriggerResyncAnnotationKey":           TriggerResyncAnnotationKey,
 	"SuspendedByInstallationAnnotationKey": SuspendedByInstallationAnnotationKey,
+	"SharedInstallationsAnnotationKey":     SharedInstallationsAnnotationKey,
+	"UnsharedInstallationsAnnotationKey":   UnsharedInstallationsAnnotationKey,
 	"ProjectAnnotationKey":                 ProjectAnnotationKey,
 	"ScheduleAfterDiscoveryAnnotationKey":  ScheduleAfterDiscoveryAnnotationKey,
 	"ProcessedAnnotationKey":               ProcessedAnnotationKey,
