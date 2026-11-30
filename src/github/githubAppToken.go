@@ -1,6 +1,7 @@
 package github
 
 import (
+	"bytes"
 	"context"
 	"crypto/rsa"
 	"crypto/x509"
@@ -94,7 +95,7 @@ func (g *githubappToken) EnsureToken(ctx context.Context, job *api.RenovateJob) 
 		return err
 	}
 
-	token, expiresAt, err := g.createGithubAppTokenDetailed(appID, installID, pemStr, githubApi)
+	token, expiresAt, err := g.createGithubAppTokenDetailed(appID, installID, pemStr, githubApi, nil)
 	if err != nil {
 		return err
 	}
@@ -155,28 +156,43 @@ func (g *githubappToken) CreateGithubAppTokenFromJob(job *api.RenovateJob) (stri
 	if err != nil {
 		return "", err
 	}
-	token, _, err := g.createGithubAppTokenDetailed(appID, installID, pemStr, githubApi)
+	token, _, err := g.createGithubAppTokenDetailed(appID, installID, pemStr, githubApi, nil)
 	return token, err
 }
 
 func (g *githubappToken) CreateGithubAppToken(appID, installationID, pemString, githubApi string) (string, error) {
-	token, _, err := g.createGithubAppTokenDetailed(appID, installationID, pemString, githubApi)
+	token, _, err := g.createGithubAppTokenDetailed(appID, installationID, pemString, githubApi, nil)
 	return token, err
 }
 
-func (g *githubappToken) createGithubAppTokenDetailed(appID, installationID, pemString, githubApi string) (string, time.Time, error) {
+// createGithubAppTokenDetailed mints an installation token. Without
+// permissions the token gets every permission the App holds on the
+// installation; with them it is scoped down to those.
+func (g *githubappToken) createGithubAppTokenDetailed(appID, installationID, pemString, githubApi string, permissions map[string]string) (string, time.Time, error) {
 	signedJWT, err := signAppJWT(appID, pemString)
 	if err != nil {
 		return "", time.Time{}, err
 	}
 
+	var requestBody io.Reader
+	if len(permissions) > 0 {
+		payload, err := json.Marshal(map[string]map[string]string{"permissions": permissions})
+		if err != nil {
+			return "", time.Time{}, fmt.Errorf("failed to marshal installation token permissions: %w", err)
+		}
+		requestBody = bytes.NewReader(payload)
+	}
+
 	url := fmt.Sprintf("%s/app/installations/%s/access_tokens", githubApi, installationID)
-	req, err := http.NewRequest("POST", url, nil)
+	req, err := http.NewRequest("POST", url, requestBody)
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("failed to create installation token request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+signedJWT)
 	req.Header.Set("Accept", "application/vnd.github+json")
+	if requestBody != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 
 	resp, err := g.httpClient.Do(req)
 	if err != nil {
