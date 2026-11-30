@@ -5,7 +5,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -81,17 +80,18 @@ type RenovateJobManager interface {
 	// reported by ReconcileProjects). Stateless: hooks are identified by their
 	// delivery URL on the platform.
 	SyncWebhooks(ctx context.Context, job RenovateJobIdentifier, removedProjects []string) error
-	// RefreshWebhookAuth re-applies the webhook auth token to the hooks of
-	// every project of the RenovateJob, so a rotated secret takes effect
-	// without waiting for configuration drift.
-	RefreshWebhookAuth(ctx context.Context, job RenovateJobIdentifier) error
-	// WebhookAuthTokenHash returns the SHA-256 hex of the webhook auth token
-	// the webhook sync would push, or "" when the job has no webhook sync (or
-	// no secret reference). The token is write-only on every platform, so the
-	// hash annotation on the RenovateJob is the only drift signal that
-	// survives a rotation. Reads the secret with a plain get, so the chart's
-	// restricted Secret RBAC stays sufficient.
-	WebhookAuthTokenHash(ctx context.Context, job RenovateJobIdentifier) (string, error)
+	// RefreshWebhookAuth pushes the webhook auth token of the given effective
+	// (template-resolved) job to the hook of every project whose recorded
+	// auth Secret version (WebhookAuthSecretVersionAnnotationKey on the
+	// RenovateProject) differs from the Secret's current one, and records the
+	// version on each project whose push succeeded. The token is write-only on
+	// every platform, so this is the only way a rotation reaches existing hooks.
+	// Projects that failed keep their old version and are retried on the next
+	// call; the returned error names them. Without webhook sync and
+	// authentication, recorded versions are cleared instead, so re-enabling
+	// pushes again. Runs on every reconcile; when nothing is stale it costs one
+	// Secret get and one cached list.
+	RefreshWebhookAuth(ctx context.Context, effectiveJob *api.RenovateJob) error
 	// CleanupWebhooks removes the operator's webhook from every project of the
 	// RenovateJob. Called by the deletion finalizer.
 	CleanupWebhooks(ctx context.Context, job RenovateJobIdentifier) error
@@ -484,70 +484,102 @@ func (r *renovateJobManager) SyncWebhooks(ctx context.Context, job RenovateJobId
 		return nil
 	}
 
-	return r.runWebhookSync(ctx, renovateJob, job, desired, removed, false)
+	_, err = r.runWebhookSync(ctx, renovateJob, job, desired, removed, false)
+	return err
 }
 
-// RefreshWebhookAuth re-applies the webhook auth token to the hooks of every
-// project of the job. The token is write-only on the platforms, so a rotated
-// token is pushed to the existing hooks instead of waiting for config drift.
-func (r *renovateJobManager) RefreshWebhookAuth(ctx context.Context, job RenovateJobIdentifier) error {
-	renovateJob, err := r.loadEffectiveJob(ctx, job.Name, job.Namespace)
+func (r *renovateJobManager) RefreshWebhookAuth(ctx context.Context, effectiveJob *api.RenovateJob) error {
 	var projectList api.RenovateProjectList
-	var listErr error
-	if err == nil {
-		listErr = r.client.List(ctx, &projectList,
-			client.InNamespace(job.Namespace),
-			client.MatchingLabels{api.LabelRenovateJob: job.Name},
-		)
-	}
-	if err != nil {
-		return fmt.Errorf("failed to load renovate job: %w", err)
-	}
-	if listErr != nil {
-		return fmt.Errorf("failed to list RenovateProjects for webhook auth refresh: %w", listErr)
+	if err := r.client.List(ctx, &projectList,
+		client.InNamespace(effectiveJob.Namespace),
+		client.MatchingLabels{api.LabelRenovateJob: effectiveJob.Name},
+	); err != nil {
+		return fmt.Errorf("failed to list RenovateProjects for webhook auth refresh: %w", err)
 	}
 
-	webhook := renovateJob.Spec.Webhook
-	if webhook == nil || webhook.Sync == nil || !webhook.Enabled || !webhook.Sync.Enabled {
+	version, err := r.webhookAuthSecretVersion(ctx, effectiveJob)
+	if err != nil {
+		return err
+	}
+	if version == "" {
+		// While sync or authentication is off, hooks may be removed or rewritten
+		// without a token. Forgetting the recorded versions makes re-enabling
+		// push the token again.
+		var errs []error
+		for i := range projectList.Items {
+			p := &projectList.Items[i]
+			if _, ok := p.Annotations[api.WebhookAuthSecretVersionAnnotationKey]; !ok {
+				continue
+			}
+			if err := RemoveAnnotation(ctx, r.client, p, api.WebhookAuthSecretVersionAnnotationKey); err != nil {
+				errs = append(errs, err)
+			}
+		}
+		if len(errs) > 0 {
+			return fmt.Errorf("failed to clear webhook auth secret versions: %w", errors.Join(errs...))
+		}
 		return nil
 	}
 
-	desired := make([]string, 0, len(projectList.Items))
-	for _, p := range projectList.Items {
+	stale := make(map[string]*api.RenovateProject)
+	desired := make([]string, 0)
+	for i := range projectList.Items {
+		p := &projectList.Items[i]
+		if p.Annotations[api.WebhookAuthSecretVersionAnnotationKey] == version {
+			continue
+		}
+		stale[p.Spec.Project] = p
 		desired = append(desired, p.Spec.Project)
 	}
 	if len(desired) == 0 {
 		return nil
 	}
 
-	return r.runWebhookSync(ctx, renovateJob, job, desired, nil, true)
-}
-
-// WebhookAuthTokenHash returns the SHA-256 hex of the webhook auth token the
-// webhook sync would push, or "" when the job has no webhook sync. Resolution
-// matches what the sync itself uses, so hashing the same value the hooks would
-// receive.
-func (r *renovateJobManager) WebhookAuthTokenHash(ctx context.Context, job RenovateJobIdentifier) (string, error) {
-	renovateJob, err := r.loadEffectiveJob(ctx, job.Name, job.Namespace)
+	jobId := RenovateJobIdentifier{Name: effectiveJob.Name, Namespace: effectiveJob.Namespace}
+	failed, err := r.runWebhookSync(ctx, effectiveJob, jobId, desired, nil, true)
 	if err != nil {
-		return "", fmt.Errorf("failed to load renovate job: %w", err)
+		return err
 	}
 
-	webhook := renovateJob.Spec.Webhook
+	var errs []error
+	for _, project := range desired {
+		if pushErr, ok := failed[project]; ok {
+			errs = append(errs, fmt.Errorf("%s: %w", project, pushErr))
+			continue
+		}
+		if err := AddAnnotation(ctx, r.client, stale[project], api.WebhookAuthSecretVersionAnnotationKey, version); err != nil {
+			// The push succeeded; it is merely repeated on the next call.
+			errs = append(errs, fmt.Errorf("%s: %w", project, err))
+		}
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("webhook auth token not pushed to %d of %d projects: %w", len(errs), len(desired), errors.Join(errs...))
+	}
+	return nil
+}
+
+// webhookAuthSecretVersion returns "<uid>/<resourceVersion>" of the Secret
+// referenced by spec.webhook.authentication.secretRef, or "" when the job has no
+// webhook sync with authentication. The uid catches a Secret that was deleted
+// and recreated under the same name; the resourceVersion catches any in-place
+// update. A change unrelated to the token (e.g. a label) only costs one
+// redundant push. Only metadata is used, so nothing derived from the token is
+// recorded on the projects.
+func (r *renovateJobManager) webhookAuthSecretVersion(ctx context.Context, effectiveJob *api.RenovateJob) (string, error) {
+	webhook := effectiveJob.Spec.Webhook
 	if webhook == nil || !webhook.Enabled || webhook.Sync == nil || !webhook.Sync.Enabled ||
 		webhook.Authentication == nil || !webhook.Authentication.Enabled || webhook.Authentication.SecretRef == nil {
 		return "", nil
 	}
 
-	tokens, err := r.getRenovateJobTokens(ctx, renovateJob)
-	if err != nil {
-		return "", fmt.Errorf("failed to read webhook auth token: %w", err)
+	secret := &corev1.Secret{}
+	if err := r.client.Get(ctx, client.ObjectKey{
+		Name:      webhook.Authentication.SecretRef.Name,
+		Namespace: effectiveJob.Namespace,
+	}, secret); err != nil {
+		return "", fmt.Errorf("failed to get webhook auth secret %s: %w", webhook.Authentication.SecretRef.Name, err)
 	}
-	if len(tokens) == 0 || tokens[0] == "" {
-		return "", nil
-	}
-	sum := sha256.Sum256([]byte(tokens[0]))
-	return hex.EncodeToString(sum[:]), nil
+	return string(secret.UID) + "/" + secret.ResourceVersion, nil
 }
 
 func (r *renovateJobManager) CleanupWebhooks(ctx context.Context, job RenovateJobIdentifier) error {
@@ -574,12 +606,15 @@ func (r *renovateJobManager) CleanupWebhooks(ctx context.Context, job RenovateJo
 	if len(removed) == 0 {
 		return nil
 	}
-	return r.runWebhookSync(ctx, renovateJob, job, nil, removed, false)
+	_, err = r.runWebhookSync(ctx, renovateJob, job, nil, removed, false)
+	return err
 }
 
 // runWebhookSync builds the provider client and delivery URL, then runs one
-// webhook sync cycle over the given project sets.
-func (r *renovateJobManager) runWebhookSync(ctx context.Context, renovateJob *api.RenovateJob, job RenovateJobIdentifier, desired, removed []string, forceAuthToken bool) error {
+// webhook sync cycle over the given project sets. The error covers setup only;
+// per-project ensure failures are returned in the map (a regular sync fails
+// open on them, a forced auth-token push records which projects to retry).
+func (r *renovateJobManager) runWebhookSync(ctx context.Context, renovateJob *api.RenovateJob, job RenovateJobIdentifier, desired, removed []string, forceAuthToken bool) (map[string]error, error) {
 	webhook := renovateJob.Spec.Webhook
 
 	var gitProvider gitProviderClients.GitProviderClient
@@ -590,12 +625,12 @@ func (r *renovateJobManager) runWebhookSync(ctx context.Context, renovateJob *ap
 		gitProvider, err = r.gitProviderClientFactory.NewClient(ctx, renovateJob)
 	}
 	if err != nil {
-		return fmt.Errorf("failed to create git provider client: %w", err)
+		return nil, fmt.Errorf("failed to create git provider client: %w", err)
 	}
 
 	rawURL, err := webhookURLForJob(renovateJob)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// Only writes are gated. For a removal the delivery URL is matching input, not
 	// a destination, and refusing it would strand exactly the hook that a hostile
@@ -603,19 +638,19 @@ func (r *renovateJobManager) runWebhookSync(ctx context.Context, renovateJob *ap
 	if len(desired) > 0 {
 		if err := r.policy.ValidateDestination(rawURL, "spec.webhook.baseUrl"); err != nil {
 			metricStore.IncPolicyDenial(ctx, "destination")
-			return fmt.Errorf("refusing to write webhooks: %w", err)
+			return nil, fmt.Errorf("refusing to write webhooks: %w", err)
 		}
 	}
 	webhookURL, err := buildWebhookURL(rawURL, job)
 	if err != nil {
-		return fmt.Errorf("failed to parse webhookURL: %w", err)
+		return nil, fmt.Errorf("failed to parse webhookURL: %w", err)
 	}
 
 	var authToken string
 	if len(desired) > 0 && webhook != nil && webhook.Authentication != nil && webhook.Authentication.Enabled && webhook.Authentication.SecretRef != nil {
 		tokens, err := r.getRenovateJobTokens(ctx, renovateJob)
 		if err != nil {
-			return fmt.Errorf("failed to read webhook auth token: %w", err)
+			return nil, fmt.Errorf("failed to read webhook auth token: %w", err)
 		}
 		if len(tokens) > 0 {
 			authToken = tokens[0]
@@ -628,8 +663,7 @@ func (r *renovateJobManager) runWebhookSync(ctx context.Context, renovateJob *ap
 		// Only a real token can be pushed; without auth the hooks have none.
 		ForceAuthToken: forceAuthToken && authToken != "",
 	}
-	webhookSync.Sync(ctx, r.logger.WithName("webhook-sync"), gitProvider, opts, desired, removed)
-	return nil
+	return webhookSync.Sync(ctx, r.logger.WithName("webhook-sync"), gitProvider, opts, desired, removed), nil
 }
 
 func webhookURLForJob(renovateJob *api.RenovateJob) (string, error) {

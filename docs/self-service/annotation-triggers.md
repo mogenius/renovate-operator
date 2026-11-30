@@ -71,7 +71,7 @@ Whitespace around commas is trimmed, so `"org/repo1, org/repo2"` works too.
 
 ## Webhook auth token rotation
 
-The webhook auth token is write-only on the Git platform, so the operator cannot detect a rotated value by comparing hook configuration. Instead, the operator keeps a SHA-256 hash of the token in the `renovate-operator.mogenius.com/webhook-auth-hash` annotation on the `RenovateJob` and compares it on every reconcile. When the hash no longer matches the secret referenced by `spec.webhook.authentication.secretRef`, the new token is pushed to every hook of the job automatically and the annotation is updated.
+The webhook auth token is write-only on the Git platform, so the operator cannot detect a rotated value by comparing hook configuration. Instead, each `RenovateProject` records the `uid` and `resourceVersion` of the Secret referenced by `spec.webhook.authentication.secretRef` as of the last successful push to its hook, in the `renovate-operator.mogenius.com/webhook-auth-secret-version` annotation. On every reconcile of the `RenovateJob`, the current token is pushed to the hook of each project whose recorded version differs from the Secret's, and the new version is recorded on the projects whose push succeeded. Only Secret metadata is stored, nothing derived from the token.
 
 In practice this means rotating the secret is all you have to do:
 
@@ -79,11 +79,18 @@ In practice this means rotating the secret is all you have to do:
 kubectl patch secret <secret-name> -n <namespace> -p '{"stringData": {"token": "<new-token>"}}'
 ```
 
-No annotation is needed. Within about a minute (the regular reconcile interval) the operator notices the change and re-applies the token to all hooks. The annotation is managed entirely by the operator — do not set or edit it yourself. Reading the secret only needs a plain `get`, so the chart's restricted Secret RBAC is sufficient.
+No annotation is needed. Within about a minute (the regular reconcile interval) the operator notices the change and re-applies the token to all hooks. Details:
+
+- A project whose push fails keeps its old version and is retried on the next reconcile, without pushing to the other projects again.
+- A project without a recorded version gets the token pushed once, so hooks created before this mechanism existed, or before authentication was turned on, are brought up to date. This includes newly discovered projects, whose freshly created hook receives one redundant update.
+- Any other change to the Secret, such as a new label, also triggers a push; that is harmless.
+- While webhook sync or authentication is disabled, the recorded versions are removed, so re-enabling pushes the token again.
+
+The annotation is managed entirely by the operator — do not set or edit it yourself. Reading the secret only needs a plain `get`, so the chart's restricted Secret RBAC is sufficient.
 
 ## Combining triggers
 
-All of them can be set at once. The operator handles them in this order: discovery → schedule-all → schedule.
+All three can be set at once. The operator handles them in this order: discovery → schedule-all → schedule.
 
 ```sh
 kubectl annotate renovatejob <name> -n <namespace> \
