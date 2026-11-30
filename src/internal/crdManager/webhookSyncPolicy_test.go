@@ -2,6 +2,8 @@ package crdmanager
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -24,7 +27,10 @@ type recordingProvider struct {
 	listed  []string
 	created []string
 	deleted []string
+	updated []string
 	hooks   map[string][]gitProviderClients.Webhook
+	// updateErr fails UpdateRepoWebhook for the given project.
+	updateErr map[string]error
 }
 
 func (p *recordingProvider) GetRepositoryInfo(context.Context, string) (gitProviderClients.RepositoryInfo, error) {
@@ -45,7 +51,13 @@ func (p *recordingProvider) CreateRepoWebhook(_ context.Context, project string,
 	return &gitProviderClients.Webhook{ID: "1", URL: opts.URL, Active: true, EventsUpToDate: true}, nil
 }
 
-func (p *recordingProvider) UpdateRepoWebhook(_ context.Context, _ string, hookID string, opts gitProviderClients.CreateWebhookOptions) (*gitProviderClients.Webhook, error) {
+func (p *recordingProvider) UpdateRepoWebhook(_ context.Context, project string, hookID string, opts gitProviderClients.CreateWebhookOptions) (*gitProviderClients.Webhook, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err := p.updateErr[project]; err != nil {
+		return nil, err
+	}
+	p.updated = append(p.updated, project)
 	return &gitProviderClients.Webhook{ID: hookID, URL: opts.URL, Active: true, EventsUpToDate: true}, nil
 }
 
@@ -68,10 +80,6 @@ func (f stubFactory) NewClientWithTokenRef(context.Context, *api.RenovateJob, *a
 	return f.provider, nil
 }
 
-func (f stubFactory) ReadWebhookAuthToken(context.Context, *api.RenovateJob, *api.RenovateSecretKeyReference) (string, error) {
-	return "", nil
-}
-
 func syncManager(t *testing.T, provider gitProviderClients.GitProviderClient, allowedHosts ...string) *renovateJobManager {
 	t.Helper()
 	return &renovateJobManager{
@@ -89,7 +97,7 @@ func TestRunWebhookSyncRefusesWritesToForeignBaseURL(t *testing.T) {
 	job := syncJob("forgejo")
 	job.Spec.Webhook.BaseURL = "https://attacker.example.net"
 
-	err := mgr.runWebhookSync(context.Background(), job, RenovateJobIdentifier{Name: "j", Namespace: "n"}, []string{"org/a"}, nil, false)
+	_, err := mgr.runWebhookSync(context.Background(), job, RenovateJobIdentifier{Name: "j", Namespace: "n"}, []string{"org/a"}, nil, false)
 	if err == nil {
 		t.Fatal("expected the sync to be refused for a non-allowlisted delivery host")
 	}
@@ -109,7 +117,7 @@ func TestRunWebhookSyncAllowsWritesToAllowlistedBaseURL(t *testing.T) {
 	job := syncJob("forgejo")
 	job.Spec.Webhook.BaseURL = "https://renovate.example.com"
 
-	if err := mgr.runWebhookSync(context.Background(), job, RenovateJobIdentifier{Name: "j", Namespace: "n"}, []string{"org/a"}, nil, false); err != nil {
+	if _, err := mgr.runWebhookSync(context.Background(), job, RenovateJobIdentifier{Name: "j", Namespace: "n"}, []string{"org/a"}, nil, false); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if len(provider.created) != 1 {
@@ -131,7 +139,7 @@ func TestRunWebhookSyncStillRemovesHooksUnderForeignBaseURL(t *testing.T) {
 	job := syncJob("forgejo")
 	job.Spec.Webhook.BaseURL = "https://attacker.example.net"
 
-	if err := mgr.runWebhookSync(context.Background(), job, RenovateJobIdentifier{Name: "j", Namespace: "n"}, nil, []string{"org/a"}, false); err != nil {
+	if _, err := mgr.runWebhookSync(context.Background(), job, RenovateJobIdentifier{Name: "j", Namespace: "n"}, nil, []string{"org/a"}, false); err != nil {
 		t.Fatalf("removal must not be blocked by the destination policy, got %v", err)
 	}
 	if len(provider.deleted) != 1 {
@@ -212,10 +220,218 @@ func TestRunWebhookSyncRefusesWritesToForeignEnvBaseURL(t *testing.T) {
 	job := syncJob("forgejo")
 	job.Spec.Webhook.BaseURL = ""
 
-	if err := mgr.runWebhookSync(context.Background(), job, RenovateJobIdentifier{Name: "j", Namespace: "n"}, []string{"org/a"}, nil, false); err == nil {
+	if _, err := mgr.runWebhookSync(context.Background(), job, RenovateJobIdentifier{Name: "j", Namespace: "n"}, []string{"org/a"}, nil, false); err == nil {
 		t.Fatal("expected a misconfigured WEBHOOK_BASE_URL to be refused too")
 	}
 	if len(provider.created) != 0 {
 		t.Errorf("expected no hook creation, created=%v", provider.created)
+	}
+}
+
+const refreshDeliveryURL = "https://renovate.example.com/webhook/v1/forgejo?job=j&namespace=default"
+
+// refreshManager is a manager for job "j" in "default" with a readable webhook
+// auth secret and the given projects, each with an up-to-date hook, so only a
+// forced push touches them.
+func refreshManager(t *testing.T, provider *recordingProvider, projects map[string]string) (*renovateJobManager, *api.RenovateJob, *corev1.Secret) {
+	t.Helper()
+	setBaseURL(t, "")
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "webhook-auth",
+			Namespace: "default",
+			UID:       "uid-1",
+			Labels:    map[string]string{api.LabelAllowRef: "true"},
+		},
+		Data: map[string][]byte{"token": []byte("s3cret")},
+	}
+	mgr := tokenManager(t, secret, policy.Policy{AllowedHosts: []string{"renovate.example.com"}})
+	mgr.gitProviderClientFactory = stubFactory{provider: provider}
+
+	provider.hooks = map[string][]gitProviderClients.Webhook{}
+	for project, recorded := range projects {
+		rp := &api.RenovateProject{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      strings.ReplaceAll(project, "/", "-"),
+				Namespace: "default",
+				Labels:    map[string]string{api.LabelRenovateJob: "j"},
+			},
+			Spec: api.RenovateProjectSpec{Project: project},
+		}
+		if recorded != "" {
+			rp.Annotations = map[string]string{api.WebhookAuthSecretVersionAnnotationKey: recorded}
+		}
+		if err := mgr.client.Create(context.Background(), rp); err != nil {
+			t.Fatalf("failed to create project %s: %v", project, err)
+		}
+		provider.hooks[project] = []gitProviderClients.Webhook{{ID: project, URL: refreshDeliveryURL, Active: true, EventsUpToDate: true}}
+	}
+
+	job := authJob("webhook-auth", "token")
+	job.Name = "j"
+	job.Spec.Webhook.BaseURL = "https://renovate.example.com"
+	return mgr, job, secret
+}
+
+func currentVersion(t *testing.T, mgr *renovateJobManager, job *api.RenovateJob) string {
+	t.Helper()
+	version, err := mgr.webhookAuthSecretVersion(context.Background(), job)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	return version
+}
+
+func recordedVersions(t *testing.T, mgr *renovateJobManager) map[string]string {
+	t.Helper()
+	var list api.RenovateProjectList
+	if err := mgr.client.List(context.Background(), &list); err != nil {
+		t.Fatalf("failed to list projects: %v", err)
+	}
+	got := map[string]string{}
+	for _, p := range list.Items {
+		got[p.Spec.Project] = p.Annotations[api.WebhookAuthSecretVersionAnnotationKey]
+	}
+	return got
+}
+
+func TestWebhookAuthSecretVersionIsSecretMetadataOnly(t *testing.T) {
+	mgr, job, _ := refreshManager(t, &recordingProvider{}, nil)
+
+	version := currentVersion(t, mgr, job)
+	if !strings.HasPrefix(version, "uid-1/") || version == "uid-1/" {
+		t.Fatalf("expected uid/resourceVersion, got %q", version)
+	}
+	if strings.Contains(version, "s3cret") {
+		t.Fatal("the version must not contain the secret value")
+	}
+}
+
+// Only projects whose recorded version differs from the Secret's are pushed,
+// including those that never recorded one (first sighting).
+func TestRefreshWebhookAuthPushesOnlyStaleProjects(t *testing.T) {
+	provider := &recordingProvider{}
+	mgr, job, _ := refreshManager(t, provider, map[string]string{"org/a": "", "org/b": "uid-1/old"})
+	// org/c already carries the current version.
+	version := currentVersion(t, mgr, job)
+	rp := &api.RenovateProject{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "org-c", Namespace: "default",
+			Labels:      map[string]string{api.LabelRenovateJob: "j"},
+			Annotations: map[string]string{api.WebhookAuthSecretVersionAnnotationKey: version},
+		},
+		Spec: api.RenovateProjectSpec{Project: "org/c"},
+	}
+	if err := mgr.client.Create(context.Background(), rp); err != nil {
+		t.Fatalf("failed to create project: %v", err)
+	}
+	provider.hooks["org/c"] = []gitProviderClients.Webhook{{ID: "c", URL: refreshDeliveryURL, Active: true, EventsUpToDate: true}}
+
+	if err := mgr.RefreshWebhookAuth(context.Background(), job); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	slices.Sort(provider.updated)
+	if !slices.Equal(provider.updated, []string{"org/a", "org/b"}) {
+		t.Fatalf("expected only the stale projects to be pushed, got %v", provider.updated)
+	}
+	for project, got := range recordedVersions(t, mgr) {
+		if got != version {
+			t.Errorf("expected %s to record %q, got %q", project, version, got)
+		}
+	}
+}
+
+// A project whose push failed keeps its old version and is the only one
+// retried; the others are not pushed again.
+func TestRefreshWebhookAuthRetriesOnlyFailedProjects(t *testing.T) {
+	provider := &recordingProvider{updateErr: map[string]error{"org/b": fmt.Errorf("rate limited")}}
+	mgr, job, _ := refreshManager(t, provider, map[string]string{"org/a": "", "org/b": ""})
+	version := currentVersion(t, mgr, job)
+
+	err := mgr.RefreshWebhookAuth(context.Background(), job)
+	if err == nil || !strings.Contains(err.Error(), "org/b") {
+		t.Fatalf("expected the failed push to org/b to be reported, got %v", err)
+	}
+	if got := recordedVersions(t, mgr); got["org/a"] != version || got["org/b"] != "" {
+		t.Fatalf("expected only org/a to record the version, got %v", got)
+	}
+
+	provider.updateErr = nil
+	provider.updated = nil
+	if err := mgr.RefreshWebhookAuth(context.Background(), job); err != nil {
+		t.Fatalf("unexpected error on retry: %v", err)
+	}
+	if !slices.Equal(provider.updated, []string{"org/b"}) {
+		t.Fatalf("expected only org/b to be retried, got %v", provider.updated)
+	}
+}
+
+// Rotating the Secret makes every project stale again.
+func TestRefreshWebhookAuthRepushesAfterRotation(t *testing.T) {
+	provider := &recordingProvider{}
+	mgr, job, secret := refreshManager(t, provider, map[string]string{"org/a": "", "org/b": ""})
+	if err := mgr.RefreshWebhookAuth(context.Background(), job); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	provider.updated = nil
+	if err := mgr.RefreshWebhookAuth(context.Background(), job); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(provider.updated) != 0 {
+		t.Fatalf("expected no push while the Secret is unchanged, got %v", provider.updated)
+	}
+
+	secret.Data["token"] = []byte("rotated")
+	if err := mgr.client.Update(context.Background(), secret); err != nil {
+		t.Fatalf("failed to rotate secret: %v", err)
+	}
+	if err := mgr.RefreshWebhookAuth(context.Background(), job); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	slices.Sort(provider.updated)
+	if !slices.Equal(provider.updated, []string{"org/a", "org/b"}) {
+		t.Fatalf("expected every project to be pushed after a rotation, got %v", provider.updated)
+	}
+}
+
+// Without authentication nothing is pushed, and recorded versions are cleared
+// so that re-enabling it pushes the token again.
+func TestRefreshWebhookAuthClearsVersionsWithoutAuthentication(t *testing.T) {
+	provider := &recordingProvider{}
+	mgr, job, _ := refreshManager(t, provider, map[string]string{"org/a": "uid-1/old", "org/b": ""})
+	job.Spec.Webhook.Authentication.Enabled = false
+
+	if err := mgr.RefreshWebhookAuth(context.Background(), job); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(provider.listed) != 0 || len(provider.updated) != 0 {
+		t.Fatalf("expected no platform calls, listed=%v updated=%v", provider.listed, provider.updated)
+	}
+	var list api.RenovateProjectList
+	if err := mgr.client.List(context.Background(), &list); err != nil {
+		t.Fatalf("failed to list projects: %v", err)
+	}
+	for _, p := range list.Items {
+		if _, ok := p.Annotations[api.WebhookAuthSecretVersionAnnotationKey]; ok {
+			t.Errorf("expected the recorded version on %s to be cleared", p.Spec.Project)
+		}
+	}
+}
+
+// A regular sync keeps failing open: drift is corrected on the next cycle, and
+// the per-project failures are only informational.
+func TestRunWebhookSyncRegularSyncFailsOpen(t *testing.T) {
+	provider := &recordingProvider{updateErr: map[string]error{"org/a": fmt.Errorf("rate limited")}}
+	mgr, job, _ := refreshManager(t, provider, map[string]string{"org/a": ""})
+	provider.hooks["org/a"][0].Active = false
+
+	failed, err := mgr.runWebhookSync(context.Background(), job, RenovateJobIdentifier{Name: "j", Namespace: "default"}, []string{"org/a"}, nil, false)
+	if err != nil {
+		t.Fatalf("a regular sync must fail open, got: %v", err)
+	}
+	if failed["org/a"] == nil {
+		t.Fatalf("expected the failure to be reported per project, got %v", failed)
 	}
 }

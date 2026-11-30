@@ -39,9 +39,7 @@ type fakeManager struct {
 	resolveEffectiveFn           func(ctx context.Context, job *api.RenovateJob) (*api.RenovateJob, error)
 	reconcileProjectsFn          func(ctx context.Context, job *api.RenovateJob, projects []string) error
 	cleanupWebhooksFn            func(ctx context.Context, job crdManager.RenovateJobIdentifier) error
-	listEffectiveFn              func(ctx context.Context) ([]api.RenovateJob, error)
-	refreshWebhookAuthFn         func(ctx context.Context, job crdManager.RenovateJobIdentifier) error
-	webhookAuthTokenHashFn       func(ctx context.Context, job crdManager.RenovateJobIdentifier) (string, error)
+	refreshWebhookAuthFn         func(ctx context.Context, job *api.RenovateJob) error
 	updateProjectStatusBatchedFn func(ctx context.Context, fn func(p crdManager.RenovateProjectStatus) bool, job crdManager.RenovateJobIdentifier, status *types.RenovateStatusUpdate) error
 	getProjectsByStatusFn        func(ctx context.Context, job crdManager.RenovateJobIdentifier, status api.RenovateProjectStatus) ([]crdManager.RenovateProjectStatus, error)
 }
@@ -53,9 +51,6 @@ func (f *fakeManager) ListRenovateJobsFull(ctx context.Context) ([]api.RenovateJ
 	return nil, fmt.Errorf("not implemented")
 }
 func (f *fakeManager) ListEffectiveRenovateJobsFull(ctx context.Context) ([]api.RenovateJob, error) {
-	if f.listEffectiveFn != nil {
-		return f.listEffectiveFn(ctx)
-	}
 	return nil, fmt.Errorf("not implemented")
 }
 func (f *fakeManager) GetRenovateJob(ctx context.Context, name string, namespace string) (*api.RenovateJob, error) {
@@ -115,19 +110,12 @@ func (f *fakeManager) SyncWebhooks(ctx context.Context, job crdManager.RenovateJ
 	return nil
 }
 
-func (f *fakeManager) RefreshWebhookAuth(ctx context.Context, job crdManager.RenovateJobIdentifier) error {
+func (f *fakeManager) RefreshWebhookAuth(ctx context.Context, job *api.RenovateJob) error {
 	if f.refreshWebhookAuthFn != nil {
 		return f.refreshWebhookAuthFn(ctx, job)
 	}
 	return nil
 }
-func (f *fakeManager) WebhookAuthTokenHash(ctx context.Context, job crdManager.RenovateJobIdentifier) (string, error) {
-	if f.webhookAuthTokenHashFn != nil {
-		return f.webhookAuthTokenHashFn(ctx, job)
-	}
-	return "", nil
-}
-
 func (f *fakeManager) CleanupWebhooks(ctx context.Context, job crdManager.RenovateJobIdentifier) error {
 	if f.cleanupWebhooksFn != nil {
 		return f.cleanupWebhooksFn(ctx, job)
@@ -394,6 +382,54 @@ func TestReconcile_CreateSchedule(t *testing.T) {
 	}
 }
 
+// TestReconcile_RefreshesWebhookAuthWithEffectiveJob verifies the reconciler
+// hands the template-resolved job to the webhook auth refresh, and that a failed
+// push is retried on the regular requeue instead of failing the reconcile.
+func TestReconcile_RefreshesWebhookAuthWithEffectiveJob(t *testing.T) {
+	mgr := &fakeManager{}
+	mgr.getFn = func(ctx context.Context, name, namespace string) (*api.RenovateJob, error) {
+		return &api.RenovateJob{
+			Name: name, Namespace: namespace,
+			Spec: api.RenovateJobSpec{
+				Schedule:    "*/5 * * * *",
+				Image:       "renovate/renovate",
+				Parallelism: 1,
+				Provider:    &api.RenovateProvider{Name: "github"},
+			},
+		}, nil
+	}
+	mgr.resolveEffectiveFn = func(_ context.Context, job *api.RenovateJob) (*api.RenovateJob, error) {
+		effective := job.DeepCopy()
+		effective.Spec.Webhook = &api.RenovateWebhook{Enabled: true}
+		return effective, nil
+	}
+	var refreshed *api.RenovateJob
+	mgr.refreshWebhookAuthFn = func(_ context.Context, job *api.RenovateJob) error {
+		refreshed = job
+		return fmt.Errorf("platform unavailable")
+	}
+
+	reconciler := &RenovateJobReconciler{
+		Manager:   mgr,
+		Scheduler: &fakeScheduler{},
+		Discovery: &fakeDiscovery{},
+		GithubApp: &fakeGithubAppToken{},
+		K8sClient: buildFakeK8sClient(t),
+		Policy:    policy.Policy{Disabled: true},
+	}
+
+	res, err := reconciler.Reconcile(context.Background(), ctrl.Request{Name: "test", Namespace: "default"})
+	if err != nil {
+		t.Fatalf("a failed token push must not fail the reconcile, got %v", err)
+	}
+	if res.RequeueAfter != 1*time.Minute {
+		t.Fatalf("expected the regular requeue to retry the push, got %v", res.RequeueAfter)
+	}
+	if refreshed == nil || refreshed.Spec.Webhook == nil {
+		t.Fatalf("expected the effective job to be refreshed, got %+v", refreshed)
+	}
+}
+
 // Test: when the manager returns NotFound, Reconcile should call Scheduler.RemoveSchedule
 func TestReconcile_RemoveScheduleOnNotFound(t *testing.T) {
 	mgr := &fakeManager{}
@@ -520,157 +556,6 @@ func TestHandleAnnotationTriggers_ScheduleAll(t *testing.T) {
 	}
 	if _, ok := renovateJob.Annotations[api.TriggerScheduleAllAnnotationKey]; ok {
 		t.Fatal("expected schedule-all annotation to be removed after processing")
-	}
-}
-
-// TestSyncWebhookAuthHash_StampOnFirstSighting verifies the first reconcile
-// records the token hash without pushing anything: the hooks were created with
-// the current token, so there is nothing to rotate.
-func TestSyncWebhookAuthHash_StampOnFirstSighting(t *testing.T) {
-	var refreshed bool
-	mgr := &fakeManager{
-		webhookAuthTokenHashFn: func(_ context.Context, _ crdManager.RenovateJobIdentifier) (string, error) {
-			return "hash-one", nil
-		},
-		refreshWebhookAuthFn: func(_ context.Context, _ crdManager.RenovateJobIdentifier) error {
-			refreshed = true
-			return nil
-		},
-	}
-
-	renovateJob := makeRenovateJob("test", "default", nil)
-	reconciler := &RenovateJobReconciler{
-		Discovery: &fakeDiscovery{},
-		Manager:   mgr,
-		K8sClient: buildFakeK8sClient(t, renovateJob),
-	}
-
-	reconciler.syncWebhookAuthHash(context.Background(), logr.Discard(), renovateJob)
-
-	if refreshed {
-		t.Fatal("the first sighting must only record the hash, not push the token")
-	}
-	if got := renovateJob.Annotations[api.WebhookAuthHashAnnotationKey]; got != "hash-one" {
-		t.Fatalf("expected the hash to be stamped, got %q", got)
-	}
-}
-
-// TestSyncWebhookAuthHash_MatchIsANoOp verifies an unchanged token leaves the
-// job untouched.
-func TestSyncWebhookAuthHash_MatchIsANoOp(t *testing.T) {
-	var refreshed bool
-	mgr := &fakeManager{
-		webhookAuthTokenHashFn: func(_ context.Context, _ crdManager.RenovateJobIdentifier) (string, error) {
-			return "hash-one", nil
-		},
-		refreshWebhookAuthFn: func(_ context.Context, _ crdManager.RenovateJobIdentifier) error {
-			refreshed = true
-			return nil
-		},
-	}
-
-	renovateJob := makeRenovateJob("test", "default", map[string]string{
-		api.WebhookAuthHashAnnotationKey: "hash-one",
-	})
-	reconciler := &RenovateJobReconciler{
-		Discovery: &fakeDiscovery{},
-		Manager:   mgr,
-		K8sClient: buildFakeK8sClient(t, renovateJob),
-	}
-
-	reconciler.syncWebhookAuthHash(context.Background(), logr.Discard(), renovateJob)
-
-	if refreshed {
-		t.Fatal("a matching hash must not trigger a token push")
-	}
-}
-
-// TestSyncWebhookAuthHash_MismatchRotatesAndUpdates verifies a rotated secret
-// triggers the token push and records the new hash.
-func TestSyncWebhookAuthHash_MismatchRotatesAndUpdates(t *testing.T) {
-	var refreshed crdManager.RenovateJobIdentifier
-	mgr := &fakeManager{
-		webhookAuthTokenHashFn: func(_ context.Context, _ crdManager.RenovateJobIdentifier) (string, error) {
-			return "hash-two", nil
-		},
-		refreshWebhookAuthFn: func(_ context.Context, job crdManager.RenovateJobIdentifier) error {
-			refreshed = job
-			return nil
-		},
-	}
-
-	renovateJob := makeRenovateJob("test", "default", map[string]string{
-		api.WebhookAuthHashAnnotationKey: "hash-one",
-	})
-	reconciler := &RenovateJobReconciler{
-		Discovery: &fakeDiscovery{},
-		Manager:   mgr,
-		K8sClient: buildFakeK8sClient(t, renovateJob),
-	}
-
-	reconciler.syncWebhookAuthHash(context.Background(), logr.Discard(), renovateJob)
-
-	if refreshed.Name != "test" || refreshed.Namespace != "default" {
-		t.Fatalf("unexpected refresh target: %+v", refreshed)
-	}
-	if got := renovateJob.Annotations[api.WebhookAuthHashAnnotationKey]; got != "hash-two" {
-		t.Fatalf("expected the annotation to record the new hash, got %q", got)
-	}
-}
-
-// TestSyncWebhookAuthHash_PushFailureKeepsStaleHash verifies a failed push
-// leaves the old hash in place, so the next reconcile retries the rotation.
-func TestSyncWebhookAuthHash_PushFailureKeepsStaleHash(t *testing.T) {
-	mgr := &fakeManager{
-		webhookAuthTokenHashFn: func(_ context.Context, _ crdManager.RenovateJobIdentifier) (string, error) {
-			return "hash-two", nil
-		},
-		refreshWebhookAuthFn: func(_ context.Context, _ crdManager.RenovateJobIdentifier) error {
-			return fmt.Errorf("platform unavailable")
-		},
-	}
-
-	renovateJob := makeRenovateJob("test", "default", map[string]string{
-		api.WebhookAuthHashAnnotationKey: "hash-one",
-	})
-	reconciler := &RenovateJobReconciler{
-		Discovery: &fakeDiscovery{},
-		Manager:   mgr,
-		K8sClient: buildFakeK8sClient(t, renovateJob),
-	}
-
-	reconciler.syncWebhookAuthHash(context.Background(), logr.Discard(), renovateJob)
-
-	if got := renovateJob.Annotations[api.WebhookAuthHashAnnotationKey]; got != "hash-one" {
-		t.Fatalf("expected the stale hash to survive a failed push, got %q", got)
-	}
-}
-
-// TestSyncWebhookAuthHash_DisabledSyncIsSkipped verifies jobs without webhook
-// sync are left completely untouched.
-func TestSyncWebhookAuthHash_DisabledSyncIsSkipped(t *testing.T) {
-	var asked bool
-	mgr := &fakeManager{
-		webhookAuthTokenHashFn: func(_ context.Context, _ crdManager.RenovateJobIdentifier) (string, error) {
-			asked = true
-			return "", nil
-		},
-	}
-
-	renovateJob := makeRenovateJob("test", "default", nil)
-	reconciler := &RenovateJobReconciler{
-		Discovery: &fakeDiscovery{},
-		Manager:   mgr,
-		K8sClient: buildFakeK8sClient(t, renovateJob),
-	}
-
-	reconciler.syncWebhookAuthHash(context.Background(), logr.Discard(), renovateJob)
-
-	if !asked {
-		t.Fatal("expected the manager to be consulted")
-	}
-	if _, ok := renovateJob.Annotations[api.WebhookAuthHashAnnotationKey]; ok {
-		t.Fatal("no hash annotation must be stamped when webhook sync is disabled")
 	}
 }
 
