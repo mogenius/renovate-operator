@@ -546,6 +546,28 @@ valkey:
   # The subchart defaults to Recreate (a ReadWriteOnce volume cannot move to a new pod during a rolling update).
   # Without persistence, RollingUpdate keeps upgrades free of downtime; switch to Recreate when enabling persistence.
   deploymentStrategy: RollingUpdate
+  # -- resources for the bundled Valkey container; keep the memory limit above maxmemory in extraConfig,
+  # so Valkey evicts keys before the container is OOM-killed. See docs/operations/valkey.md#sizing.
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 256Mi
+  # -- resources for the Valkey init container, which writes valkey.conf and exits. A namespace with a
+  # ResourceQuota rejects the whole Valkey pod if any of its containers, init included, sets none.
+  initResources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 64Mi
+  # -- valkey.conf lines appended to the config the subchart generates. maxmemory is ~75% of the memory limit,
+  # leaving headroom for fragmentation and client buffers; volatile-lru only evicts keys with a TTL, which
+  # every key the operator and Renovate write has. Raise both together with resources.limits.memory.
+  extraConfig: |
+    maxmemory 192mb
+    maxmemory-policy volatile-lru
   metrics:
     enabled: false
     serviceMonitor:
