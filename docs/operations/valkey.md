@@ -65,7 +65,7 @@ valkey:
 
 ### Sizing
 
-The bundled instance ships with a memory limit and a matching `maxmemory`, so Valkey evicts keys before Kubernetes OOM-kills the container. Without persistence, an OOM kill can lose sessions and cache entries.
+The bundled instance ships with a memory limit and a matching `maxmemory`, so Valkey evicts keys before Kubernetes OOM-kills the container. The defaults for the other containers the chart runs are in [Sizing](./sizing.md). Without persistence, an OOM kill can lose sessions and cache entries.
 
 | Helm value                               | Default                       |
 |------------------------------------------|-------------------------------|
