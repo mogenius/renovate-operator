@@ -72,3 +72,74 @@ tests:
       value: true
   - notExists:
       path: spec.template.spec.containers[0].securityContext.runAsUser
+
+# A namespace with a ResourceQuota rejects pods without requests, which would
+# fail the install before the operator ever starts.
+- it: sets requests and a memory limit on the hook by default
+  set:
+    crd.install: true
+    crd.mode: hook
+  templates:
+  - templates/crd-hook.yaml
+  documentIndex: 4
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[0].resources
+      value:
+        requests:
+          cpu: 10m
+          memory: 64Mi
+        limits:
+          memory: 128Mi
+
+# Helm merges an override into the defaults key by key, so overriding only the
+# requests keeps the default memory limit; the docs tell users to null a key to drop it.
+- it: keeps the default limit when only the hook requests are overridden
+  set:
+    crd.install: true
+    crd.mode: hook
+    crd.resources:
+      requests:
+        cpu: 20m
+        memory: 96Mi
+  templates:
+  - templates/crd-hook.yaml
+  documentIndex: 4
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[0].resources
+      value:
+        requests:
+          cpu: 20m
+          memory: 96Mi
+        limits:
+          memory: 128Mi
+
+- it: drops the hook memory limit when it is set to null
+  set:
+    crd.install: true
+    crd.mode: hook
+    crd.resources.limits: null
+  templates:
+  - templates/crd-hook.yaml
+  documentIndex: 4
+  asserts:
+  - notExists:
+      path: spec.template.spec.containers[0].resources.limits
+  - equal:
+      path: spec.template.spec.containers[0].resources.requests
+      value:
+        cpu: 10m
+        memory: 64Mi
+
+- it: renders no hook resources when set to null
+  set:
+    crd.install: true
+    crd.mode: hook
+    crd.resources: null
+  templates:
+  - templates/crd-hook.yaml
+  documentIndex: 4
+  asserts:
+  - notExists:
+      path: spec.template.spec.containers[0].resources
