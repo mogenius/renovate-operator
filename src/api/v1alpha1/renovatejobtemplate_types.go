@@ -160,6 +160,9 @@ func MergeTemplateSpec(base, overlay RenovateJobSpec) RenovateJobSpec {
 	if ov.ImagePullSecrets != nil {
 		merged.ImagePullSecrets = ov.ImagePullSecrets
 	}
+	if ov.ImagePullPolicy != "" {
+		merged.ImagePullPolicy = ov.ImagePullPolicy
+	}
 	if ov.DNSPolicy != "" {
 		merged.DNSPolicy = ov.DNSPolicy
 	}

@@ -10,13 +10,14 @@ func ptr[T any](v T) *T { return &v }
 
 func TestMergeTemplateSpec_InheritsUnsetFields(t *testing.T) {
 	base := RenovateJobSpec{
-		Schedule:    "0 */6 * * *",
-		Image:       "renovate/renovate:latest",
-		Parallelism: 4,
-		Provider:    &RenovateProvider{Name: "github"},
-		SecretRef:   "shared-secret",
-		ExtraEnv:    []corev1.EnvVar{{Name: "LOG_LEVEL", Value: "debug"}},
-		SkipForks:   ptr(true),
+		Schedule:        "0 */6 * * *",
+		Image:           "renovate/renovate:latest",
+		Parallelism:     4,
+		Provider:        &RenovateProvider{Name: "github"},
+		SecretRef:       "shared-secret",
+		ExtraEnv:        []corev1.EnvVar{{Name: "LOG_LEVEL", Value: "debug"}},
+		SkipForks:       ptr(true),
+		ImagePullPolicy: corev1.PullAlways,
 	}
 	overlay := RenovateJobSpec{
 		// Only the per-job bits are set; everything else inherits.
@@ -40,6 +41,9 @@ func TestMergeTemplateSpec_InheritsUnsetFields(t *testing.T) {
 	if got.SkipForks == nil || !*got.SkipForks {
 		t.Errorf("skipForks: expected inherited true, got %v", got.SkipForks)
 	}
+	if got.ImagePullPolicy != corev1.PullAlways {
+		t.Errorf("imagePullPolicy: expected inherited Always, got %q", got.ImagePullPolicy)
+	}
 	if len(got.DiscoveryFilters) != 1 || got.DiscoveryFilters[0] != "org/*" {
 		t.Errorf("discoveryFilters: expected the job's own value, got %v", got.DiscoveryFilters)
 	}
@@ -57,14 +61,19 @@ func TestMergeTemplateSpec_OverlayReplacesPerField(t *testing.T) {
 		SkipForks:   ptr(true),
 	}
 	overlay := RenovateJobSpec{
-		Schedule:    "*/5 * * * *",
-		Image:       "renovate/renovate:38",
-		Parallelism: 1,
-		ExtraEnv:    []corev1.EnvVar{{Name: "FROM_JOB", Value: "1"}},
-		SkipForks:   ptr(false),
+		Schedule:        "*/5 * * * *",
+		Image:           "renovate/renovate:38",
+		Parallelism:     1,
+		ExtraEnv:        []corev1.EnvVar{{Name: "FROM_JOB", Value: "1"}},
+		SkipForks:       ptr(false),
+		ImagePullPolicy: corev1.PullNever,
 	}
 
 	got := MergeTemplateSpec(base, overlay)
+
+	if got.ImagePullPolicy != corev1.PullNever {
+		t.Errorf("imagePullPolicy: expected override, got %q", got.ImagePullPolicy)
+	}
 
 	if got.Schedule != "*/5 * * * *" {
 		t.Errorf("schedule: expected override, got %q", got.Schedule)

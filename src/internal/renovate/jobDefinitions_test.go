@@ -87,6 +87,33 @@ func TestGetDNSPolicy(t *testing.T) {
 	})
 }
 
+func TestNewJobs_ImagePullPolicy(t *testing.T) {
+	_ = config.InitializeConfigModule([]config.ConfigItemDescription{
+		{Key: "JOB_TIMEOUT_SECONDS", Optional: true, Default: "10"},
+	})
+
+	t.Run("left unset so Kubernetes applies its default", func(t *testing.T) {
+		job := &api.RenovateJob{Name: "rj", Namespace: "ns", Spec: api.RenovateJobSpec{Image: "img"}}
+		for _, batchJob := range []*batchv1.Job{newDiscoveryJob(job), newRenovateJob(job, "org/repository")} {
+			if got := expectContainer(t, batchJob).ImagePullPolicy; got != "" {
+				t.Fatalf("expected empty image pull policy, got %q", got)
+			}
+		}
+	})
+
+	t.Run("set on discovery and renovate containers from the spec", func(t *testing.T) {
+		job := &api.RenovateJob{Name: "rj", Namespace: "ns", Spec: api.RenovateJobSpec{
+			Image:           "registry.example.net/renovate:master",
+			ImagePullPolicy: v1.PullAlways,
+		}}
+		for _, batchJob := range []*batchv1.Job{newDiscoveryJob(job), newRenovateJob(job, "org/repository")} {
+			if got := expectContainer(t, batchJob).ImagePullPolicy; got != v1.PullAlways {
+				t.Fatalf("expected %s, got %q", v1.PullAlways, got)
+			}
+		}
+	})
+}
+
 func TestNewJobs_WithSettings(t *testing.T) {
 	job := &api.RenovateJob{
 		Name: "rj", Namespace: "ns",

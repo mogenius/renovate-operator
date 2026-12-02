@@ -72,3 +72,23 @@ spec:
   imagePullSecrets:
     - name: my-registry-secret
 ```
+
+## Image Pull Policy (RenovateJob.spec.imagePullPolicy)
+
+By default the Renovate containers get the Kubernetes default pull policy: `Always` for `:latest` or untagged images, `IfNotPresent` for any other tag. If you run Renovate from a mutable tag that gets rebuilt in place (for example `:master` from an internal registry), nodes that already have the image cached keep running the old build. Set `imagePullPolicy` to `Always` to pull on every run:
+
+```yaml
+apiVersion: renovate-operator.mogenius.com/v1alpha1
+kind: RenovateJob
+metadata:
+  name: renovate
+  namespace: my-namespace
+spec:
+  schedule: "0 * * * *"
+  image: my-private-registry.example.com/renovate/renovate:master
+  imagePullPolicy: Always
+  secretRef: "renovate-secret"
+  parallelism: 1
+```
+
+Allowed values are `Always`, `IfNotPresent` and `Never`. The policy applies to both the discovery and the executor Jobs, and like the other spec fields it can be set on a `RenovateJobTemplate` and inherited.
