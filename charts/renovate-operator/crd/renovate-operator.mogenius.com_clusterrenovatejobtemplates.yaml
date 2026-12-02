@@ -3334,6 +3334,15 @@ spec:
                   Renovate Docker image to use. Required, but may be inherited from templateRef,
                   so it can be left unset here.
                 type: string
+              imagePullPolicy:
+                description: |-
+                  Image pull policy for the renovate containers. Defaults to the Kubernetes default
+                  (Always for :latest or untagged images, IfNotPresent otherwise)
+                enum:
+                - Always
+                - Never
+                - IfNotPresent
+                type: string
               imagePullSecrets:
                 description: Image pull secrets for the renovate pods
                 items:
