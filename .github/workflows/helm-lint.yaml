@@ -11,18 +11,18 @@ concurrency:
 
 jobs:
   lint:
-    uses: mogenius/github-actions/.github/workflows/helm-lint.yml@77e5561028e64b7abacc72c0913003085dfe3b2c # v1.17.1
+    uses: mogenius/github-actions/.github/workflows/helm-lint.yml@a9ad027ba5cf9595fa3d4b7df4e44a6eaeda75af # v1.17.2
     with:
       path: ./charts/renovate-operator
 
   tests:
-    uses: mogenius/github-actions/.github/workflows/helm-unittest.yml@77e5561028e64b7abacc72c0913003085dfe3b2c # v1.17.1
+    uses: mogenius/github-actions/.github/workflows/helm-unittest.yml@a9ad027ba5cf9595fa3d4b7df4e44a6eaeda75af # v1.17.2
     with:
       path: ./charts/renovate-operator
 
 
   template:
-    uses: mogenius/github-actions/.github/workflows/helm-template.yml@77e5561028e64b7abacc72c0913003085dfe3b2c # v1.17.1
+    uses: mogenius/github-actions/.github/workflows/helm-template.yml@a9ad027ba5cf9595fa3d4b7df4e44a6eaeda75af # v1.17.2
     with:
       path: ./charts/renovate-operator
       namespace: renovate-operator
