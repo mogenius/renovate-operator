@@ -538,3 +538,46 @@ tests:
       content:
         name: LEADER_ELECTION_ID
         value: renovate-operator-unittest-renovate-operator-leader
+
+- it: Keeps the fixed pod user and group ids by default
+  asserts:
+  - equal:
+      path: spec.template.spec.securityContext.runAsUser
+      value: 1000
+  - equal:
+      path: spec.template.spec.securityContext.fsGroup
+      value: 1000
+  - equal:
+      path: spec.template.spec.containers[0].securityContext.runAsUser
+      value: 1000
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: OPENSHIFT
+        value: "false"
+
+- it: Leaves user and group ids to the platform on OpenShift
+  set:
+    openshift: true
+  asserts:
+  - notExists:
+      path: spec.template.spec.securityContext.runAsUser
+  - notExists:
+      path: spec.template.spec.securityContext.runAsGroup
+  - notExists:
+      path: spec.template.spec.securityContext.fsGroup
+  - equal:
+      path: spec.template.spec.securityContext.runAsNonRoot
+      value: true
+  - notExists:
+      path: spec.template.spec.containers[0].securityContext.runAsUser
+  - notExists:
+      path: spec.template.spec.containers[0].securityContext.runAsGroup
+  - equal:
+      path: spec.template.spec.containers[0].securityContext.capabilities.drop
+      value: [ALL]
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: OPENSHIFT
+        value: "true"

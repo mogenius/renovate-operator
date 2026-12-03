@@ -1,6 +1,9 @@
 # -- override the fullname of created resources
 fullnameOverride: ""
 
+# -- run on OpenShift: leave runAsUser, runAsGroup and fsGroup unset on the operator, CRD hook and Renovate job pods so the restricted SCC can assign them. Ids set on a RenovateJob's spec.securityContext still win
+openshift: false
+
 # -- number of operator replicas. Leader election is always enabled, so only one replica runs the executor and scheduler, including during a rolling update
 replicaCount: 1
 

@@ -436,6 +436,16 @@ profile and all capabilities dropped. `spec.securityContext` **overlays** those 
 `fsGroup` alone changes `fsGroup` and leaves `runAsNonRoot`, the seccomp profile and the dropped
 capabilities in place. Anything you set wins; anything you omit stays hardened.
 
+### OpenShift
+
+OpenShift's `restricted-v2` SCC assigns each pod a uid and gid from the namespace's range and
+rejects pods that ask for a fixed one outside it, so uid 12021 (and the chart's uid 1000 for the
+operator itself) won't be admitted. Install the chart with `openshift: true` and the operator
+leaves `runAsUser`, `runAsGroup` and `fsGroup` unset on the job pods it creates; the chart does the
+same for the operator deployment and the CRD hook job. `runAsNonRoot`, the seccomp profile and the
+dropped capabilities stay as they are. A uid or gid you set on a RenovateJob's
+`spec.securityContext` is still used as is.
+
 ## Auditing an existing installation
 
 The destination policy stops *new* damage; it cannot undo what an unbounded `spec.webhook.baseUrl`

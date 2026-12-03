@@ -379,6 +379,17 @@ func main() {
 			},
 		},
 		{
+			Key:      "OPENSHIFT",
+			Optional: true,
+			Default:  "false",
+			Validate: func(value string) error {
+				if value != "true" && value != "false" {
+					return fmt.Errorf("'OPENSHIFT' must be 'true' or 'false'")
+				}
+				return nil
+			},
+		},
+		{
 			Key:      "WATCH_NAMESPACE",
 			Optional: true,
 		},
