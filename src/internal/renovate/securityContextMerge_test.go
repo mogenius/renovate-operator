@@ -4,6 +4,9 @@ import (
 	"testing"
 
 	api "renovate-operator/api/v1alpha1"
+	"renovate-operator/config"
+
+	batchv1 "k8s.io/api/batch/v1"
 
 	v1 "k8s.io/api/core/v1"
 )
@@ -15,7 +18,7 @@ func TestPodSecurityContextPartialOverrideKeepsHardenedDefaults(t *testing.T) {
 		Pod: &v1.PodSecurityContext{FSGroup: new(int64(2000))},
 	}}
 
-	got := getPodSecurityContext(spec)
+	got := getPodSecurityContext(spec, false)
 
 	if got.FSGroup == nil || *got.FSGroup != 2000 {
 		t.Errorf("expected the override to win, got %v", got.FSGroup)
@@ -39,7 +42,7 @@ func TestContainerSecurityContextPartialOverrideKeepsHardenedDefaults(t *testing
 		Container: &v1.SecurityContext{ReadOnlyRootFilesystem: new(true)},
 	}}
 
-	got := getContainerSecurityContext(spec)
+	got := getContainerSecurityContext(spec, false)
 
 	if got.ReadOnlyRootFilesystem == nil || !*got.ReadOnlyRootFilesystem {
 		t.Error("expected the override to win")
@@ -67,22 +70,22 @@ func TestSecurityContextExplicitOverridesWin(t *testing.T) {
 		Container: &v1.SecurityContext{RunAsUser: new(int64(1000))},
 	}}
 
-	pod := getPodSecurityContext(spec)
+	pod := getPodSecurityContext(spec, false)
 	if *pod.RunAsUser != 1000 || *pod.RunAsGroup != 1001 {
 		t.Errorf("expected the spec uid/gid to win, got %d/%d", *pod.RunAsUser, *pod.RunAsGroup)
 	}
-	if container := getContainerSecurityContext(spec); *container.RunAsUser != 1000 {
+	if container := getContainerSecurityContext(spec, false); *container.RunAsUser != 1000 {
 		t.Errorf("expected the spec uid to win on the container, got %d", *container.RunAsUser)
 	}
 }
 
 func TestSecurityContextDefaultsWhenUnset(t *testing.T) {
-	pod := getPodSecurityContext(api.RenovateJobSpec{})
+	pod := getPodSecurityContext(api.RenovateJobSpec{}, false)
 	if pod.RunAsUser == nil || *pod.RunAsUser != 12021 || pod.RunAsNonRoot == nil || !*pod.RunAsNonRoot {
 		t.Errorf("expected the hardened pod defaults, got %+v", pod)
 	}
 
-	container := getContainerSecurityContext(api.RenovateJobSpec{})
+	container := getContainerSecurityContext(api.RenovateJobSpec{}, false)
 	if container.Privileged == nil || *container.Privileged {
 		t.Errorf("expected the hardened container defaults, got %+v", container)
 	}
@@ -98,11 +101,11 @@ func TestSecurityContextDoesNotAliasTheSpec(t *testing.T) {
 		Container: specContainer,
 	}}
 
-	pod := getPodSecurityContext(spec)
+	pod := getPodSecurityContext(spec, false)
 	if pod == specPod {
 		t.Fatal("the returned pod security context aliases the spec")
 	}
-	container := getContainerSecurityContext(spec)
+	container := getContainerSecurityContext(spec, false)
 	if container == specContainer {
 		t.Fatal("the returned container security context aliases the spec")
 	}
@@ -119,7 +122,7 @@ func TestSecurityContextDoesNotAliasTheSpec(t *testing.T) {
 // mergedPodSecurityContext is the hardened pod default with only runAsUser overridden,
 // which is what a spec that sets runAsUser alone should produce.
 func mergedPodSecurityContext(uid int64) *v1.PodSecurityContext {
-	merged := hardenedPodSecurityContext()
+	merged := hardenedPodSecurityContext(false)
 	merged.RunAsUser = new(int64(uid))
 	return merged
 }
@@ -127,7 +130,117 @@ func mergedPodSecurityContext(uid int64) *v1.PodSecurityContext {
 // mergedContainerSecurityContext is the container equivalent of
 // mergedPodSecurityContext.
 func mergedContainerSecurityContext(uid int64) *v1.SecurityContext {
-	merged := hardenedContainerSecurityContext()
+	merged := hardenedContainerSecurityContext(false)
 	merged.RunAsUser = new(int64(uid))
 	return merged
+}
+
+// On OpenShift the restricted SCC assigns the uid/gid, so the fixed ids have to be
+// left out while the rest of the hardening stays and explicit spec ids still win.
+func TestSecurityContextPlatformAssignedIDs(t *testing.T) {
+	explicit := api.RenovateJobSpec{SecurityContext: &api.RenovateJobSecurityContext{
+		Pod:       &v1.PodSecurityContext{RunAsUser: new(int64(1000)), RunAsGroup: new(int64(1001)), FSGroup: new(int64(1002))},
+		Container: &v1.SecurityContext{RunAsUser: new(int64(1000)), RunAsGroup: new(int64(1001))},
+	}}
+
+	tests := []struct {
+		name               string
+		spec               api.RenovateJobSpec
+		platformAssignsIDs bool
+		wantUser           *int64
+		wantGroup          *int64
+		wantFSGroup        *int64
+	}{
+		{
+			name:        "fixed ids by default",
+			spec:        api.RenovateJobSpec{},
+			wantUser:    new(int64(12021)),
+			wantGroup:   new(int64(12021)),
+			wantFSGroup: new(int64(12021)),
+		},
+		{
+			name:               "ids left to the platform",
+			spec:               api.RenovateJobSpec{},
+			platformAssignsIDs: true,
+		},
+		{
+			name:               "explicit spec ids win over the platform",
+			spec:               explicit,
+			platformAssignsIDs: true,
+			wantUser:           new(int64(1000)),
+			wantGroup:          new(int64(1001)),
+			wantFSGroup:        new(int64(1002)),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pod := getPodSecurityContext(tt.spec, tt.platformAssignsIDs)
+			expectID(t, "pod runAsUser", pod.RunAsUser, tt.wantUser)
+			expectID(t, "pod runAsGroup", pod.RunAsGroup, tt.wantGroup)
+			expectID(t, "pod fsGroup", pod.FSGroup, tt.wantFSGroup)
+			if pod.RunAsNonRoot == nil || !*pod.RunAsNonRoot {
+				t.Error("runAsNonRoot must stay on the pod")
+			}
+			if pod.SeccompProfile == nil || pod.SeccompProfile.Type != v1.SeccompProfileTypeRuntimeDefault {
+				t.Error("the seccomp profile must stay on the pod")
+			}
+
+			container := getContainerSecurityContext(tt.spec, tt.platformAssignsIDs)
+			expectID(t, "container runAsUser", container.RunAsUser, tt.wantUser)
+			expectID(t, "container runAsGroup", container.RunAsGroup, tt.wantGroup)
+			if container.RunAsNonRoot == nil || !*container.RunAsNonRoot {
+				t.Error("runAsNonRoot must stay on the container")
+			}
+			if container.Capabilities == nil || len(container.Capabilities.Drop) != 1 || container.Capabilities.Drop[0] != "ALL" {
+				t.Errorf("dropped capabilities must stay, got %v", container.Capabilities)
+			}
+			if container.AllowPrivilegeEscalation == nil || *container.AllowPrivilegeEscalation {
+				t.Error("allowPrivilegeEscalation=false must stay")
+			}
+		})
+	}
+}
+
+func TestNewJobs_OpenshiftMode(t *testing.T) {
+	configKeys := []config.ConfigItemDescription{
+		{Key: "JOB_TIMEOUT_SECONDS", Optional: true, Default: "10"},
+		{Key: "OPENSHIFT", Optional: true, Default: "false"},
+	}
+
+	for _, tc := range []struct {
+		env  string
+		want *int64
+	}{
+		{env: "true"},
+		{env: "false", want: new(int64(12021))},
+	} {
+		t.Run("OPENSHIFT="+tc.env, func(t *testing.T) {
+			t.Setenv("OPENSHIFT", tc.env)
+			if err := config.InitializeConfigModule(configKeys); err != nil {
+				t.Fatal(err)
+			}
+
+			job := &api.RenovateJob{Name: "rj", Namespace: "ns", Spec: api.RenovateJobSpec{Image: "img"}}
+			for _, batchJob := range []*batchv1.Job{newDiscoveryJob(job), newRenovateJob(job, "org/repository")} {
+				pod := batchJob.Spec.Template.Spec.SecurityContext
+				expectID(t, "pod runAsUser", pod.RunAsUser, tc.want)
+				expectID(t, "pod runAsGroup", pod.RunAsGroup, tc.want)
+				expectID(t, "pod fsGroup", pod.FSGroup, tc.want)
+				container := expectContainer(t, batchJob).SecurityContext
+				expectID(t, "container runAsUser", container.RunAsUser, tc.want)
+				expectID(t, "container runAsGroup", container.RunAsGroup, tc.want)
+			}
+		})
+	}
+}
+
+func expectID(t *testing.T, field string, got, want *int64) {
+	t.Helper()
+	switch {
+	case want == nil && got != nil:
+		t.Errorf("expected %s unset, got %d", field, *got)
+	case want != nil && (got == nil || *got != *want):
+		t.Errorf("expected %s %d, got %v", field, *want, got)
+	}
 }

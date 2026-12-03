@@ -145,6 +145,7 @@ Kubernetes: `>=1.29.0-0`
 | metrics.serviceMonitor.interval | string | `nil` | scrape interval for the ServiceMonitor, defaults to Prometheus global scrape interval |
 | metrics.serviceMonitor.labels | object | `{}` |  |
 | nodeSelector | object | `{}` | nodeSelector for the operator pod |
+| openshift | bool | `false` | run on OpenShift: leave runAsUser, runAsGroup and fsGroup unset on the operator, CRD hook and Renovate job pods so the restricted SCC can assign them. Ids set on a RenovateJob's spec.securityContext still win |
 | policy.allowRootUser | bool | `false` | itself and cannot be re-enabled here. |
 | policy.allowedHosts | list | `["api.github.com","github.com","gitlab.com","api.bitbucket.org","bitbucket.org","gitea.com","codeberg.org"]` | Set to [] to refuse every destination other than that webhook host. |
 | policy.allowedImages | list | `["renovate/renovate","docker.io/renovate/renovate","ghcr.io/renovatebot/renovate"]` | Set to [] to deny every image. |

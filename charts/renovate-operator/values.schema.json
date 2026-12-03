@@ -150,6 +150,10 @@
       "description": "override the fullname of created resources",
       "type": "string"
     },
+    "openshift": {
+      "description": "leave runAsUser, runAsGroup and fsGroup unset on the operator, CRD hook and Renovate job pods so OpenShift can assign them",
+      "type": "boolean"
+    },
     "replicaCount": {
       "description": "number of operator replicas; leader election is always enabled, so only one replica runs the executor and scheduler, including during a rolling update",
       "type": "integer",

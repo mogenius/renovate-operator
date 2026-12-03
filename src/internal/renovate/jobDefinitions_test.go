@@ -51,12 +51,12 @@ var (
 func TestSecurityContextHelpers(t *testing.T) {
 	var spec api.RenovateJobSpec
 
-	podCtx := getPodSecurityContext(spec)
+	podCtx := getPodSecurityContext(spec, false)
 	if podCtx == nil || podCtx.RunAsUser == nil {
 		t.Fatalf("expected default pod security context set")
 	}
 
-	contCtx := getContainerSecurityContext(spec)
+	contCtx := getContainerSecurityContext(spec, false)
 	if contCtx == nil || contCtx.RunAsUser == nil {
 		t.Fatalf("expected default container security context set")
 	}

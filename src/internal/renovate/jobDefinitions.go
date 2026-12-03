@@ -114,10 +114,10 @@ cat "$BASE_DIR/repos.json" && echo`
 							EnvFrom:         envFromSecrets,
 							Resources:       job.Spec.Resources,
 							VolumeMounts:    volumeMounts,
-							SecurityContext: getContainerSecurityContext(job.Spec),
+							SecurityContext: getContainerSecurityContext(job.Spec, openshiftMode()),
 						},
 					},
-					SecurityContext:              getPodSecurityContext(job.Spec),
+					SecurityContext:              getPodSecurityContext(job.Spec, openshiftMode()),
 					AutomountServiceAccountToken: getAutoMountServiceAccountToken(job.Spec),
 					RestartPolicy:                v1.RestartPolicyNever,
 					DNSPolicy:                    getDNSPolicy(job.Spec),
@@ -198,10 +198,10 @@ func newRenovateJob(job *api.RenovateJob, project string, opts ...jobBuildOpt) *
 							EnvFrom:         envFromSecrets,
 							Resources:       job.Spec.Resources,
 							VolumeMounts:    volumeMounts,
-							SecurityContext: getContainerSecurityContext(job.Spec),
+							SecurityContext: getContainerSecurityContext(job.Spec, openshiftMode()),
 						},
 					},
-					SecurityContext:              getPodSecurityContext(job.Spec),
+					SecurityContext:              getPodSecurityContext(job.Spec, openshiftMode()),
 					AutomountServiceAccountToken: getAutoMountServiceAccountToken(job.Spec),
 					RestartPolicy:                v1.RestartPolicyNever,
 					DNSPolicy:                    getDNSPolicy(job.Spec),
@@ -355,8 +355,18 @@ func getDefaultEnvVars(job *api.RenovateJob, redisSecretName string) []v1.EnvVar
 	return predefinedEnvVars
 }
 
-func hardenedPodSecurityContext() *v1.PodSecurityContext {
-	return &v1.PodSecurityContext{
+// openshiftMode reports whether the platform assigns pod user and group ids.
+// OpenShift's restricted SCC picks a uid/gid from the namespace's range and
+// rejects pods that ask for one outside it, so the fixed defaults have to go.
+func openshiftMode() bool {
+	return config.GetValue("OPENSHIFT") == "true"
+}
+
+// hardenedPodSecurityContext returns the defaults job pods run with. With
+// platformAssignsIDs set, runAsUser, runAsGroup and fsGroup are left unset so
+// the platform can fill them in; the rest of the hardening stays.
+func hardenedPodSecurityContext(platformAssignsIDs bool) *v1.PodSecurityContext {
+	ctx := &v1.PodSecurityContext{
 		RunAsUser:    new(int64(12021)),
 		RunAsGroup:   new(int64(12021)),
 		FSGroup:      new(int64(12021)),
@@ -365,10 +375,16 @@ func hardenedPodSecurityContext() *v1.PodSecurityContext {
 			Type: v1.SeccompProfileTypeRuntimeDefault,
 		},
 	}
+	if platformAssignsIDs {
+		ctx.RunAsUser, ctx.RunAsGroup, ctx.FSGroup = nil, nil, nil
+	}
+	return ctx
 }
 
-func hardenedContainerSecurityContext() *v1.SecurityContext {
-	return &v1.SecurityContext{
+// hardenedContainerSecurityContext is the container equivalent of
+// hardenedPodSecurityContext.
+func hardenedContainerSecurityContext(platformAssignsIDs bool) *v1.SecurityContext {
+	ctx := &v1.SecurityContext{
 		RunAsUser:    new(int64(12021)),
 		RunAsGroup:   new(int64(12021)),
 		RunAsNonRoot: new(true),
@@ -382,13 +398,18 @@ func hardenedContainerSecurityContext() *v1.SecurityContext {
 			Drop: []v1.Capability{"ALL"},
 		},
 	}
+	if platformAssignsIDs {
+		ctx.RunAsUser, ctx.RunAsGroup = nil, nil
+	}
+	return ctx
 }
 
 // getPodSecurityContext merges the spec over the hardened defaults rather than
 // replacing them: overriding one field (fsGroup, say) must not silently drop
-// runAsNonRoot and the seccomp profile with it.
-func getPodSecurityContext(spec api.RenovateJobSpec) *v1.PodSecurityContext {
-	defaults := hardenedPodSecurityContext()
+// runAsNonRoot and the seccomp profile with it. Values set on the spec always
+// win, including ids set while platformAssignsIDs is on.
+func getPodSecurityContext(spec api.RenovateJobSpec, platformAssignsIDs bool) *v1.PodSecurityContext {
+	defaults := hardenedPodSecurityContext(platformAssignsIDs)
 	if spec.SecurityContext == nil || spec.SecurityContext.Pod == nil {
 		return defaults
 	}
@@ -414,8 +435,8 @@ func getPodSecurityContext(spec api.RenovateJobSpec) *v1.PodSecurityContext {
 
 // getContainerSecurityContext merges the spec over the hardened defaults; see
 // getPodSecurityContext.
-func getContainerSecurityContext(spec api.RenovateJobSpec) *v1.SecurityContext {
-	defaults := hardenedContainerSecurityContext()
+func getContainerSecurityContext(spec api.RenovateJobSpec, platformAssignsIDs bool) *v1.SecurityContext {
+	defaults := hardenedContainerSecurityContext(platformAssignsIDs)
 	if spec.SecurityContext == nil || spec.SecurityContext.Container == nil {
 		return defaults
 	}

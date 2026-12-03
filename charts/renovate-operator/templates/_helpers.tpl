@@ -134,3 +134,18 @@ not exposed.
 {{- $url -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+Renders a pod or container securityContext. With openshift set, runAsUser,
+runAsGroup and fsGroup are dropped so the restricted SCC can assign them from the
+namespace's range. Input: dict with keys "context" and "openshift".
+*/}}
+{{- define "renovate-operator.securityContext" -}}
+{{- $ctx := .context | default dict -}}
+{{- if .openshift -}}
+{{- $ctx = omit $ctx "runAsUser" "runAsGroup" "fsGroup" -}}
+{{- end -}}
+{{- if $ctx -}}
+{{- toYaml $ctx -}}
+{{- end -}}
+{{- end -}}

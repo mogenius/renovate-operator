@@ -51,3 +51,24 @@ tests:
   - notContains:
       path: spec.template.spec.containers[0].command
       content: /crd/renovatejob.yaml
+
+- it: leaves the hook job's user and group ids to the platform on OpenShift
+  set:
+    crd.install: true
+    crd.mode: hook
+    openshift: true
+  templates:
+  - templates/crd-hook.yaml
+  documentIndex: 4
+  asserts:
+  - isKind:
+      of: Job
+  - notExists:
+      path: spec.template.spec.securityContext.runAsUser
+  - notExists:
+      path: spec.template.spec.securityContext.fsGroup
+  - equal:
+      path: spec.template.spec.securityContext.runAsNonRoot
+      value: true
+  - notExists:
+      path: spec.template.spec.containers[0].securityContext.runAsUser

@@ -30,9 +30,9 @@ spec:
       {{- end }}
     spec:
       serviceAccountName: {{ include "renovate-operator.serviceAccountName" . }}
-      {{- with .Values.securityContext.pod }}
+      {{- with include "renovate-operator.securityContext" (dict "context" .Values.securityContext.pod "openshift" .Values.openshift) }}
       securityContext:
-        {{- toYaml . | nindent 8 }}
+        {{- . | nindent 8 }}
       {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
@@ -64,9 +64,9 @@ spec:
           args:
             - "--zap-log-level={{ .Values.logging.level }}"
             - "--zap-encoder={{ .Values.logging.format }}"
-          {{- with .Values.securityContext.container }}
+          {{- with include "renovate-operator.securityContext" (dict "context" .Values.securityContext.container "openshift" .Values.openshift) }}
           securityContext:
-            {{- toYaml . | nindent 12 }}
+            {{- . | nindent 12 }}
           {{- end }}
           {{- with .Values.resources }}
           resources:
@@ -85,6 +85,8 @@ spec:
               value: {{ .Values.config.deleteSuccessfulJobs | quote }}
             - name: JOB_TTL_SECONDS_AFTER_FINISHED
               value: {{ .Values.config.jobTTLSecondsAfterFinished | quote }}
+            - name: OPENSHIFT
+              value: {{ .Values.openshift | default false | quote }}
             - name: IMAGE_PULL_SECRETS
               value: {{ .Values.image.imagePullSecrets | toJson | quote }}
             - name: SERVER_PORT

@@ -77,9 +77,9 @@ spec:
     spec:
       serviceAccountName: {{ include "renovate-operator.fullname" . }}-crd-hook
       restartPolicy: OnFailure
-      {{- with .Values.crd.securityContext.pod }}
+      {{- with include "renovate-operator.securityContext" (dict "context" .Values.crd.securityContext.pod "openshift" .Values.openshift) }}
       securityContext:
-        {{- toYaml . | nindent 8 }}
+        {{- . | nindent 8 }}
       {{- end }}
       {{- with .Values.crd.image.imagePullSecrets }}
       imagePullSecrets:
@@ -91,9 +91,9 @@ spec:
           image: {{ .registry }}/{{ .repository }}:{{ .tag }}
           imagePullPolicy: {{ .pullPolicy }}
           {{- end }}
-          {{- with .Values.crd.securityContext.container }}
+          {{- with include "renovate-operator.securityContext" (dict "context" .Values.crd.securityContext.container "openshift" .Values.openshift) }}
           securityContext:
-            {{- toYaml . | nindent 12 }}
+            {{- . | nindent 12 }}
           {{- end }}
           command:
             - kubectl
