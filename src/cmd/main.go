@@ -903,7 +903,8 @@ func main() {
 		}
 	}
 
-	gitProviderClientFactory := gitProviderClientFactory.NewGitProviderClientFactory(mgr.GetClient(), guardRails)
+	triggerEvents := webhookTriggerEvents()
+	gitProviderClientFactory := gitProviderClientFactory.NewGitProviderClientFactory(mgr.GetClient(), guardRails, triggerEvents)
 
 	valkeyConf := kvstore.ConfigFromEnv(config.GetValue)
 
@@ -957,7 +958,7 @@ func main() {
 	if config.GetValue("WEBHOOK_SERVER_ENABLED") != "false" {
 		webhookServer := webhook.NewWebookServer(jobMgr, discovery, ctrl.Log.WithName("webhook")).
 			WithInstallationSets(mgr.GetClient(), guardRails).
-			WithTriggerEvents(webhookTriggerEvents())
+			WithTriggerEvents(triggerEvents)
 
 		if config.GetValue("WEBHOOK_SERVER_UNIFIED_HOST") == "false" {
 			webhookServer.Run()

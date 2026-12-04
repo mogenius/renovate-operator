@@ -34,7 +34,7 @@ type Server struct {
 	installationSets client.Client
 	policy           policy.Policy
 	// operator-wide trigger events for jobs that leave
-	// spec.webhook.triggerOnEvent unset; nil means every event
+	// spec.webhook.triggerOnEvent unset; nil means the default events
 	triggerEvents *api.WebhookTriggerEvents
 }
 
@@ -50,25 +50,35 @@ func (s *Server) WithTriggerEvents(events api.WebhookTriggerEvents) *Server {
 type triggerEvent struct {
 	pullRequest api.PullRequestTriggerEvent
 	issue       api.IssueTriggerEvent
+	push        api.PushTriggerEvent
 }
 
 func (e triggerEvent) String() string {
-	if e.pullRequest != "" {
+	switch {
+	case e.pullRequest != "":
 		return "pullRequest." + string(e.pullRequest)
+	case e.push != "":
+		return "push." + string(e.push)
 	}
 	return "issues." + string(e.issue)
+}
+
+// triggers reports whether ev triggers job, given its effective spec.
+func (s *Server) triggers(job *api.RenovateJob, ev triggerEvent) bool {
+	operatorWide := api.DefaultWebhookTriggerEvents()
+	if s.triggerEvents != nil {
+		operatorWide = *s.triggerEvents
+	}
+	allowed := job.Spec.Webhook.TriggerEvents(operatorWide)
+	return (ev.pullRequest != "" && slices.Contains(allowed.PullRequest, ev.pullRequest)) ||
+		(ev.issue != "" && slices.Contains(allowed.Issues, ev.issue)) ||
+		(ev.push != "" && slices.Contains(allowed.Push, ev.push))
 }
 
 // ignoreTriggerEvent answers the request and returns true when ev must not
 // trigger job, given its effective spec.
 func (s *Server) ignoreTriggerEvent(ctx context.Context, w http.ResponseWriter, provider string, job *api.RenovateJob, ev triggerEvent) bool {
-	allowed := s.triggerEvents
-	if job.Spec.Webhook != nil && job.Spec.Webhook.TriggerOnEvent != nil {
-		allowed = job.Spec.Webhook.TriggerOnEvent
-	}
-	if allowed == nil ||
-		(ev.pullRequest != "" && slices.Contains(allowed.PullRequest, ev.pullRequest)) ||
-		(ev.issue != "" && slices.Contains(allowed.Issues, ev.issue)) {
+	if s.triggers(job, ev) {
 		return false
 	}
 	reason := "trigger event disabled: " + ev.String()
