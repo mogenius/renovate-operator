@@ -94,15 +94,21 @@ func (s *Server) Run() {
 
 	// When a base path is configured, all UI, API, auth and health routes are
 	// mounted under it so the operator can be co-hosted with other apps on the
-	// same hostname. The root router keeps handling the plain "/" so we can add
-	// a convenience redirect to the base path.
+	// same hostname. The root router keeps handling the plain "/" and the base
+	// path without a trailing slash, redirecting both to the base path + "/".
 	base := s.Router
 	basePath := BasePath()
 	if basePath != "" {
 		base = s.Router.PathPrefix(basePath).Subrouter()
-		s.Router.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-			http.Redirect(w, r, basePath+"/", http.StatusFound)
-		}).Methods("GET")
+		redirect := func(w http.ResponseWriter, r *http.Request) {
+			target := basePath + "/"
+			if r.URL.RawQuery != "" {
+				target += "?" + r.URL.RawQuery
+			}
+			http.Redirect(w, r, target, http.StatusFound)
+		}
+		s.Router.HandleFunc("/", redirect).Methods("GET")
+		s.Router.HandleFunc(basePath, redirect).Methods("GET")
 	}
 
 	s.registerAuthRoutes(base)
