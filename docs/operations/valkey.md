@@ -63,6 +63,47 @@ valkey:
   enabled: true
 ```
 
+### Sizing
+
+The bundled instance ships with a memory limit and a matching `maxmemory`, so Valkey evicts keys before Kubernetes OOM-kills the container. The defaults for the other containers the chart runs are in [Sizing](./sizing.md). Without persistence, an OOM kill can lose sessions and cache entries.
+
+| Helm value                               | Default                       |
+|------------------------------------------|-------------------------------|
+| `valkey.resources.requests`              | `cpu: 50m`, `memory: 128Mi`   |
+| `valkey.resources.limits`                | `memory: 256Mi` (no CPU limit) |
+| `valkey.initResources.requests`          | `cpu: 10m`, `memory: 32Mi`    |
+| `valkey.initResources.limits`            | `memory: 64Mi`                |
+| `valkey.extraConfig` → `maxmemory`        | `192mb` (~75% of the limit)   |
+| `valkey.extraConfig` → `maxmemory-policy` | `volatile-lru`                |
+
+The init container only writes `valkey.conf` and exits, but it needs resources of its own: a namespace with a `ResourceQuota` on requests or limits rejects the whole pod if any container, init included, sets none. The same applies to the Prometheus exporter sidecar: with `valkey.metrics.enabled` in such a namespace, also set `valkey.metrics.exporter.resources`.
+
+`maxmemory` stays below the container limit because Valkey needs memory beyond its data for fragmentation, client buffers and replication. `volatile-lru` evicts the least recently used key that has an expiry. Every key the operator writes has one (sessions 24 hours, stored logs 30 days, see [Personal data](./personal-data.md)), and so does every key Renovate writes to its cache. When memory runs out, the least recently used cache entries and logs go first, instead of writes failing.
+
+What fills the memory, roughly from largest to smallest:
+
+- **Stored logs** (`config.logStorage.mode: valkey`): one entry per project holding its last run's log, base64-encoded (about 4/3 of the raw size). Executor jobs log at `debug` level, so a large repository's log can be several megabytes.
+- **Renovate cache** (`config.forwardCacheToJobs`): package lookup results and release metadata, which grows with the number of distinct dependencies across all repositories.
+- **Sessions**: a few kilobytes each, one per signed-in browser.
+
+Raise the limit and `maxmemory` together, keeping the ~75% ratio. `extraConfig` replaces the default as a whole, so repeat the policy line:
+
+```yaml
+valkey:
+  resources:
+    requests:
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+  extraConfig: |
+    maxmemory 768mb
+    maxmemory-policy volatile-lru
+```
+
+To see whether the instance is close to its limit, compare `used_memory` with `maxmemory` and watch `evicted_keys` in `valkey-cli INFO memory` / `INFO stats`, or enable `valkey.metrics` for the Prometheus exporter. A steadily climbing `evicted_keys` means the cache is turning over before Renovate can reuse it.
+
+External instances are not affected by these values; size them with the same considerations.
+
 ## Connecting to an external instance
 
 An external Redis-protocol-compatible store (Redis, Valkey, …) is configured via the top-level `externalKeyValueStore` value, which takes precedence over the bundled instance. The connection is active when `host` or `existingSecret.name` is set.

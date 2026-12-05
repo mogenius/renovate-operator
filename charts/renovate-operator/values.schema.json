@@ -170,7 +170,8 @@
           "enum": ["hook", "template"]
         },
         "image": { "$ref": "#/$defs/image" },
-        "securityContext": { "$ref": "#/$defs/securityContext" }
+        "securityContext": { "$ref": "#/$defs/securityContext" },
+        "resources": { "type": ["object", "null"] }
       }
     },
     "image": { "$ref": "#/$defs/image" },

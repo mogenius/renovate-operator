@@ -1,0 +1,53 @@
+chart:
+  appVersion: 0.1.0
+  version: 0.1.0
+suite: Operator resources
+release:
+  name: renovate-operator-unittest
+  namespace: testing
+templates:
+- templates/deployment.yaml
+tests:
+# Without requests the operator runs BestEffort: evicted first under node
+# pressure, and rejected outright in a namespace with a ResourceQuota.
+- it: sets requests and a memory limit by default
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[0].resources
+      value:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          memory: 512Mi
+
+# A CPU limit throttles the reconcile loop and UI under bursts.
+- it: sets no CPU limit by default
+  asserts:
+  - notExists:
+      path: spec.template.spec.containers[0].resources.limits.cpu
+
+- it: renders overridden resources as given
+  set:
+    resources:
+      requests:
+        cpu: 200m
+        memory: 256Mi
+      limits:
+        memory: 1Gi
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[0].resources
+      value:
+        requests:
+          cpu: 200m
+          memory: 256Mi
+        limits:
+          memory: 1Gi
+
+- it: renders no resources when set to null
+  set:
+    resources: null
+  asserts:
+  - notExists:
+      path: spec.template.spec.containers[0].resources
