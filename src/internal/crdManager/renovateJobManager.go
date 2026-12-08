@@ -4,13 +4,13 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
 	"net/url"
 	"reflect"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -761,9 +761,36 @@ func (r *renovateJobManager) getRenovateJobTokens(ctx context.Context, job *api.
 		return nil, fmt.Errorf("secret key %s not found in secret %s", job.Spec.Webhook.Authentication.SecretRef.Key, job.Spec.Webhook.Authentication.SecretRef.Name)
 	}
 
-	allTokens := string(authData)
-	tokens := strings.Split(allTokens, ",")
-	return tokens, nil
+	return parseWebhookTokens(string(authData)), nil
+}
+
+// parseWebhookTokens splits a comma-separated webhook secret into its tokens, dropping empty
+// elements. An empty secret value or a stray comma ("tok,", ",tok", "a,,b") would otherwise yield
+// an empty token, and an empty token is also an empty HMAC key that anyone can sign with, so it
+// must never authenticate a request: a misconfigured secret has to fail closed.
+func parseWebhookTokens(raw string) []string {
+	var tokens []string
+	for token := range strings.SplitSeq(raw, ",") {
+		if token != "" {
+			tokens = append(tokens, token)
+		}
+	}
+	return tokens
+}
+
+// webhookTokenMatches reports whether token equals any configured token, in constant time per
+// comparison. An empty token never matches.
+func webhookTokenMatches(tokens []string, token string) bool {
+	if token == "" {
+		return false
+	}
+	matched := false
+	for _, candidate := range tokens {
+		if candidate != "" && subtle.ConstantTimeCompare([]byte(candidate), []byte(token)) == 1 {
+			matched = true
+		}
+	}
+	return matched
 }
 
 func (r *renovateJobManager) IsWebhookTokenValid(ctx context.Context, job RenovateJobIdentifier, token string) (bool, error) {
@@ -782,11 +809,7 @@ func (r *renovateJobManager) IsWebhookTokenValid(ctx context.Context, job Renova
 	if err != nil {
 		return false, err
 	}
-	if slices.Contains(tokens, token) {
-		return true, nil
-	}
-
-	return false, nil
+	return webhookTokenMatches(tokens, token), nil
 }
 
 func (r *renovateJobManager) IsWebhookSignatureValid(ctx context.Context, job RenovateJobIdentifier, signature string, body []byte) (bool, error) {
@@ -807,6 +830,10 @@ func (r *renovateJobManager) IsWebhookSignatureValid(ctx context.Context, job Re
 		return false, err
 	}
 	for _, token := range tokens {
+		if token == "" {
+			// An empty HMAC key is public knowledge; never accept a signature made with it.
+			continue
+		}
 		expectedSignature := computeHMAC256(body, token)
 
 		if hmac.Equal([]byte(signature), []byte(expectedSignature)) {

@@ -201,7 +201,9 @@ func buildAuthCheckerFromRequest(r *http.Request, body []byte, manager credentia
 		token := authHeader
 		if strings.HasPrefix(authHeader, "Bearer ") {
 			parts := strings.SplitN(authHeader, " ", 2)
-			token = strings.TrimSpace(parts[1])
+			// Trim only the ASCII whitespace HTTP allows around a value: strings.TrimSpace would also strip
+			// Unicode whitespace and turn "Bearer <U+00A0>" into an empty token.
+			token = strings.Trim(parts[1], " \t")
 		}
 		t := token
 		return func(ctx context.Context, jobId crdmanager.RenovateJobIdentifier) (bool, error) {
