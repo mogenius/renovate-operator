@@ -2,12 +2,9 @@ package webhook
 
 import (
 	"encoding/json"
-	"io"
 	"net/http"
 
 	api "renovate-operator/api/v1alpha1"
-	"renovate-operator/internal/types"
-	"renovate-operator/metricStore"
 )
 
 // Bitbucket Cloud webhook types and handler.
@@ -23,9 +20,6 @@ import (
 //
 // Deliveries are authenticated via the hook secret, which Bitbucket uses to
 // sign the payload into the X-Hub-Signature header (sha256=<hmac>).
-
-// bitbucketEventMerged is Bitbucket's event key for a merged pull request.
-const bitbucketEventMerged = "pullrequest:fulfilled"
 
 type BitbucketEvent struct {
 	PullRequest *BitbucketPullRequest `json:"pullrequest,omitempty"`
@@ -43,108 +37,34 @@ type BitbucketRepository struct {
 }
 
 func (s *Server) bitbucketWebhook(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	const provider = "bitbucket"
+	s.serveTrigger(w, r, "bitbucket", "X-Event-Key", parseBitbucketTrigger)
+}
 
-	event := r.Header.Get("X-Event-Key")
-	if event == "" {
-		metricStore.IncWebhookRequest(ctx, provider, "rejected")
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing X-Event-Key header"})
-		return
-	}
-
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		metricStore.IncWebhookRequest(ctx, provider, "rejected")
-		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to read request body"})
-		return
-	}
-
+// parseBitbucketTrigger is the triggerParser for Bitbucket deliveries.
+func parseBitbucketTrigger(event string, body []byte) (webhookEvent, error) {
 	var payload BitbucketEvent
 	if err := json.Unmarshal(body, &payload); err != nil {
-		metricStore.IncWebhookPayloadDecodeFailure(ctx, provider)
-		metricStore.IncWebhookRequest(ctx, provider, "rejected")
-		s.logger.Error(err, "failed to decode Bitbucket webhook payload. Not processing.")
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "failed to decode payload"})
-		return
+		return webhookEvent{}, err
 	}
+	return bitbucketEvent(event, &payload), nil
+}
 
-	valid, reason := isValidBitbucketEvent(event, &payload)
-	if !valid {
-		metricStore.IncWebhookRequest(ctx, provider, "ignored")
-		s.logger.Info("ignoring Bitbucket webhook event", "event", event, "repository", payload.Repository.FullName, "reason", reason)
-		s.writeJSON(w, http.StatusOK, map[string]string{"message": "event ignored", "reason": reason})
-		return
-	}
-
-	namespace := r.URL.Query().Get("namespace")
-	jobName := r.URL.Query().Get("job")
+// bitbucketEvent translates a delivery whose X-Event-Key header is event.
+func bitbucketEvent(event string, payload *BitbucketEvent) webhookEvent {
 	project := payload.Repository.FullName
-
-	checker := buildAuthCheckerFromRequest(r, body, s.manager)
-	jobId, job, err := FindAndAuthenticateJob(ctx, s.manager, namespace, jobName, project, checker)
-	if err != nil {
-		s.recordResolverAuthFailure(ctx, provider, err, signatureWasUsed(r))
-		metricStore.IncWebhookRequest(ctx, provider, "rejected")
-		s.logger.Info("webhook resolve failed", "event", event, "project", project, "error", err)
-		s.handleResolverError(w, err)
-		return
-	}
-	if s.ignoreTriggerEvent(ctx, w, provider, job, bitbucketTriggerEvent(event)) {
-		return
-	}
-
-	s.logger.Info("received Bitbucket event", "event", event, "repository", project)
-	err = s.manager.UpdateProjectStatus(
-		ctx,
-		project,
-		jobId,
-		&types.RenovateStatusUpdate{
-			Status:   api.JobStatusScheduled,
-			Priority: 1,
-		},
-	)
-	if s.handleUpdateProjectStatusError(w, err, project, jobId.Name, jobId.Namespace) {
-		metricStore.IncWebhookRequest(ctx, provider, "rejected")
-		return
-	}
-
-	metricStore.IncWebhookRequest(ctx, provider, "accepted")
-	s.writeJSON(w, http.StatusAccepted, map[string]string{"message": "renovate job scheduled", "repository": project})
-}
-
-func isValidBitbucketEvent(event string, payload *BitbucketEvent) (bool, string) {
+	var ev api.PullRequestTriggerEvent
 	switch event {
-	case "pullrequest:updated", "pullrequest:fulfilled", "pullrequest:rejected":
-		if payload.PullRequest == nil {
-			return false, "no pull request in payload"
-		}
-		if event == bitbucketEventMerged {
-			return true, ""
-		}
-		if !isRenovateContent(payload.PullRequest.Description) {
-			return false, "not a Renovate pull request"
-		}
-		// merge/decline of a Renovate PR always triggers; description edits
-		// only when a checkbox was checked
-		if event == "pullrequest:updated" && !hasCheckboxBeenChecked(payload.PullRequest.Description) {
-			return false, "no checked checkbox"
-		}
-		return true, ""
-
-	default:
-		return false, "unsupported event type: " + event
-	}
-}
-
-// bitbucketTriggerEvent normalizes an event that passed isValidBitbucketEvent.
-func bitbucketTriggerEvent(event string) triggerEvent {
-	switch event {
-	case bitbucketEventMerged:
-		return triggerEvent{pullRequest: api.PullRequestMerged}
+	case "pullrequest:fulfilled":
+		ev = api.PullRequestMerged
 	case "pullrequest:rejected":
-		return triggerEvent{pullRequest: api.PullRequestClosed}
+		ev = api.PullRequestClosed
+	case "pullrequest:updated":
+		ev = api.PullRequestEdited
 	default:
-		return triggerEvent{pullRequest: api.PullRequestEdited}
+		return unsupportedEvent(project, "unsupported event type: "+event)
 	}
+	if payload.PullRequest == nil {
+		return unsupportedEvent(project, "no pull request in payload")
+	}
+	return pullRequestEvent(project, ev, payload.PullRequest.Description)
 }

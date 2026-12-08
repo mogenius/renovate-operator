@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	api "renovate-operator/api/v1alpha1"
 	"renovate-operator/gitProviderClients"
 	"renovate-operator/internal/telemetry"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -18,6 +20,9 @@ type ForgejoClient struct {
 	Endpoint   string
 	Token      string
 	HTTPClient *http.Client
+	// TriggerEvents are the job's effective webhook trigger events. They
+	// decide the subscription of operator-managed hooks.
+	TriggerEvents api.WebhookTriggerEvents
 }
 
 func NewClient(endpoint, token string) *ForgejoClient {
@@ -97,22 +102,37 @@ type forgejoHookConfig struct {
 	ContentType string `json:"content_type"`
 }
 
-// forgejoWebhookEvents is the fixed subscription for operator-managed hooks:
-// just the base issue and pull request events. The aggregate names "issues"/
-// "pull_request" would enable every sub-event (assign, label, milestone,
-// comment, review, sync), which the operator never needs.
-var forgejoWebhookEvents = []string{"issues_only", "pull_request_only"}
+// webhookEvents is the subscription for operator-managed hooks: just the base
+// issue and pull request events, plus push when the job triggers on it. The
+// aggregate names "issues"/"pull_request" would enable every sub-event
+// (assign, label, milestone, comment, review, sync), which the operator never
+// needs.
+func (c *ForgejoClient) webhookEvents() []string {
+	if c.pushEvents() {
+		return []string{"issues_only", "pull_request_only", "push"}
+	}
+	return []string{"issues_only", "pull_request_only"}
+}
 
-// forgejoReportedEvents is how the hooks API reports that subscription back:
-// the enabled base flags are listed as "issues"/"pull_request".
-var forgejoReportedEvents = []string{"issues", "pull_request"}
+// reportedEvents is how the hooks API reports the webhookEvents subscription
+// back: the enabled base flags are listed as "issues"/"pull_request".
+func (c *ForgejoClient) reportedEvents() []string {
+	if c.pushEvents() {
+		return []string{"issues", "pull_request", "push"}
+	}
+	return []string{"issues", "pull_request"}
+}
 
-func (h forgejoHook) toWebhook() gitProviderClients.Webhook {
+func (c *ForgejoClient) pushEvents() bool {
+	return slices.Contains(c.TriggerEvents.Push, api.PushDefaultBranch)
+}
+
+func (c *ForgejoClient) toWebhook(h forgejoHook) gitProviderClients.Webhook {
 	return gitProviderClients.Webhook{
 		ID:             strconv.FormatInt(h.ID, 10),
 		URL:            h.Config.URL,
 		Active:         h.Active,
-		EventsUpToDate: eventsEqual(h.Events, forgejoReportedEvents),
+		EventsUpToDate: eventsEqual(h.Events, c.reportedEvents()),
 	}
 }
 
@@ -154,7 +174,7 @@ func (c *ForgejoClient) ListRepoWebhooks(ctx context.Context, project string) ([
 			break
 		}
 		for _, hook := range hooks {
-			allHooks = append(allHooks, hook.toWebhook())
+			allHooks = append(allHooks, c.toWebhook(hook))
 		}
 		if len(hooks) < limit {
 			break
@@ -172,7 +192,7 @@ func (c *ForgejoClient) CreateRepoWebhook(ctx context.Context, project string, o
 			URL:         opts.URL,
 			ContentType: "json",
 		},
-		Events: forgejoWebhookEvents,
+		Events: c.webhookEvents(),
 		Active: opts.Active,
 	}
 	if opts.AuthToken != "" {
@@ -194,7 +214,7 @@ func (c *ForgejoClient) CreateRepoWebhook(ctx context.Context, project string, o
 	if err := decodeResponse(resp, &hook); err != nil {
 		return nil, fmt.Errorf("creating webhook: %w", err)
 	}
-	result := hook.toWebhook()
+	result := c.toWebhook(hook)
 	return &result, nil
 }
 
@@ -204,7 +224,7 @@ func (c *ForgejoClient) UpdateRepoWebhook(ctx context.Context, project string, h
 			URL:         opts.URL,
 			ContentType: "json",
 		},
-		Events: forgejoWebhookEvents,
+		Events: c.webhookEvents(),
 		Active: opts.Active,
 	}
 	if opts.AuthToken != "" {
@@ -226,7 +246,7 @@ func (c *ForgejoClient) UpdateRepoWebhook(ctx context.Context, project string, h
 	if err := decodeResponse(resp, &hook); err != nil {
 		return nil, fmt.Errorf("updating webhook: %w", err)
 	}
-	result := hook.toWebhook()
+	result := c.toWebhook(hook)
 	return &result, nil
 }
 

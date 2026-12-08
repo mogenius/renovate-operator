@@ -78,35 +78,8 @@ acknowledged with `200 OK` so GitHub does not mark the delivery as failed and re
 
 ### Push events (opt-in)
 
-A RenovateJob can also run Renovate for a project when a commit is pushed to the project's
-default branch, for example a direct push that changes `renovate.json` or a dependency file. Merged
-pull requests already trigger a run; this covers pushes that do not go through a pull request.
-
-Push events are not part of the default
-[trigger events](webhook.md#choosing-which-events-trigger-a-run). Select `push: defaultBranch` in
-the job's `triggerOnEvent` list, together with the other events the job should keep:
-
-```yaml
-spec:
-  webhook:
-    enabled: true
-    triggerOnEvent:
-      pullRequest: [edited, merged, closed, reopened]
-      issues: [edited, closed]
-      push: [defaultBranch]
-```
-
-To enable it for every job that does not set its own list, add `push: [defaultBranch]` to the Helm
-value `webhook.triggerOnEvent` instead.
-
-When webhook sync is enabled, the operator adds the **Pushes** event to the webhooks it manages
-for a job whose trigger events include `push`, and removes it again when they no longer do. For
-manually configured webhooks or GitHub Apps, subscribe to **Pushes** yourself.
-
-Only pushes to the repository's default branch schedule a run. Pushes to other branches (including
-Renovate's own `renovate/*` branches), tags, and branch deletions are ignored. Matching, the
-`namespace` and `job` query parameters, and authentication work as for the checkbox events, but
-only `github` jobs whose trigger events include `push` are candidates. A push that no such job owns
-is acknowledged with `200 OK`, so a subscription broader than the opted-in jobs does not produce
-failed deliveries. Other providers never receive push events from the operator's handlers, so
-selecting `push` on them has no effect.
+With [`push: defaultBranch`](webhook.md#push-events-opt-in) selected, a push to the repository's
+default branch schedules a run. Webhook sync adds the **Pushes** event to the webhooks it manages
+for such a job. For manually configured webhooks or GitHub Apps, subscribe to **Pushes** yourself;
+a GitHub App delivers every repository's pushes, and pushes that no opted-in `github` job owns are
+acknowledged with `200 OK`.

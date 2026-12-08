@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	api "renovate-operator/api/v1alpha1"
 	"renovate-operator/gitProviderClients"
 )
 
@@ -107,17 +108,17 @@ func TestPushEventsSubscription(t *testing.T) {
 
 	tests := []struct {
 		name       string
-		pushEvents bool
+		triggers   api.WebhookTriggerEvents
 		wantEvents []string
 		upToDate   map[string]bool
 	}{
-		{"without push", false, []string{"issues", "pull_request"}, map[string]bool{"1": true, "2": false}},
-		{"with push", true, []string{"issues", "pull_request", "push"}, map[string]bool{"1": false, "2": true}},
+		{"without push", api.DefaultWebhookTriggerEvents(), []string{"issues", "pull_request"}, map[string]bool{"1": true, "2": false}},
+		{"with push", api.WebhookTriggerEvents{Push: []api.PushTriggerEvent{api.PushDefaultBranch}}, []string{"issues", "pull_request", "push"}, map[string]bool{"1": false, "2": true}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			client := newTestClient(srv.URL)
-			client.PushEvents = tt.pushEvents
+			client.TriggerEvents = tt.triggers
 
 			if _, err := client.CreateRepoWebhook(context.Background(), "org/repo1", gitProviderClients.CreateWebhookOptions{URL: "https://example.com/webhook", Active: true}); err != nil {
 				t.Fatalf("unexpected error: %v", err)

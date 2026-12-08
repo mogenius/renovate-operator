@@ -34,6 +34,7 @@ spec:
 5. Select the following triggers:
    - **Merge request events**
    - **Issue events**
+   - **Push events** (only with [`push: defaultBranch`](webhook.md#push-events-opt-in))
 6. Ensure **Enable SSL verification** is checked (if using HTTPS)
 7. Click **Add webhook**
 

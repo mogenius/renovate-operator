@@ -90,7 +90,7 @@ func TestForgejoEventValidation(t *testing.T) {
 				Repository: ForgejoRepository{FullName: "example/repo"},
 			},
 			valid:  false,
-			reason: "no issue body",
+			reason: "no description",
 		},
 		{
 			name:  "issue edited with nil issue",
@@ -100,7 +100,7 @@ func TestForgejoEventValidation(t *testing.T) {
 				Repository: ForgejoRepository{FullName: "example/repo"},
 			},
 			valid:  false,
-			reason: "no issue body",
+			reason: "no description",
 		},
 
 		// Pull request events
@@ -128,7 +128,7 @@ func TestForgejoEventValidation(t *testing.T) {
 				Repository: ForgejoRepository{FullName: "example/repo"},
 			},
 			valid:  false,
-			reason: "no checked checkbox",
+			reason: "not a valid renovate checkbox change",
 		},
 		{
 			name:  "renovate PR with empty body",
@@ -141,7 +141,7 @@ func TestForgejoEventValidation(t *testing.T) {
 				Repository: ForgejoRepository{FullName: "example/repo"},
 			},
 			valid:  false,
-			reason: "no pull request body",
+			reason: "no description",
 		},
 		{
 			name:  "renovate PR closed",
@@ -180,7 +180,7 @@ func TestForgejoEventValidation(t *testing.T) {
 				Repository: ForgejoRepository{FullName: "example/repo"},
 			},
 			valid:  false,
-			reason: "not a Renovate pull request",
+			reason: "not a valid renovate checkbox change",
 		},
 		{
 			name:  "renovate PR opened is ignored",
@@ -221,13 +221,13 @@ func TestForgejoEventValidation(t *testing.T) {
 
 		// Unsupported events
 		{
-			name:  "push event is not supported",
+			name:  "push without a default branch is ignored",
 			event: "push",
 			payload: ForgejoEvent{
 				Repository: ForgejoRepository{FullName: "example/repo"},
 			},
 			valid:  false,
-			reason: "unsupported event type: push",
+			reason: "push is not to the default branch",
 		},
 		{
 			name:  "issue_comment event is not supported",
@@ -251,7 +251,8 @@ func TestForgejoEventValidation(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			valid, reason := isValidForgejoEvent(tt.event, &tt.payload)
+			reason := forgejoEvent(tt.event, &tt.payload).ignoredReason()
+			valid := reason == ""
 			if valid != tt.valid || reason != tt.reason {
 				t.Errorf("expected valid=%v, reason=%q; got valid=%v, reason=%q", tt.valid, tt.reason, valid, reason)
 			}

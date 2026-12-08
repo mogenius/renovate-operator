@@ -67,62 +67,99 @@ func TestTriggerEventSelection(t *testing.T) {
 	}
 }
 
-// Each provider's accepted events map onto the normalized names users configure.
+// Each provider's deliveries map onto the normalized names users configure.
 func TestTriggerEventMapping(t *testing.T) {
 	pr := &GitHubPullRequest{}
 	merged := &GitHubPullRequest{Merged: true}
 	issue := &GitHubIssue{}
 	giteaPR := &GiteaPullRequest{}
 	forgejoPR := &ForgejoPullRequest{}
+	bitbucketPR := &BitbucketEvent{PullRequest: &BitbucketPullRequest{}}
 	tests := []struct {
-		got  triggerEvent
+		got  webhookEvent
 		want string
 	}{
-		{gitHubTriggerEvent(&GitHubEvent{Action: "closed", PullRequest: merged}), "pullRequest.merged"},
-		{gitHubTriggerEvent(&GitHubEvent{Action: "closed", PullRequest: pr}), "pullRequest.closed"},
-		{gitHubTriggerEvent(&GitHubEvent{Action: "edited", PullRequest: pr}), "pullRequest.edited"},
+		{gitHubEvent(&GitHubEvent{Action: "closed", PullRequest: merged}), "pullRequest.merged"},
+		{gitHubEvent(&GitHubEvent{Action: "closed", PullRequest: pr}), "pullRequest.closed"},
+		{gitHubEvent(&GitHubEvent{Action: "edited", PullRequest: pr}), "pullRequest.edited"},
 		// an edit after the merge still carries merged=true
-		{gitHubTriggerEvent(&GitHubEvent{Action: "edited", PullRequest: merged}), "pullRequest.edited"},
-		{gitHubTriggerEvent(&GitHubEvent{Action: "edited", Issue: issue}), "issues.edited"},
-		{gitHubTriggerEvent(&GitHubEvent{Action: "closed", Issue: issue}), "issues.closed"},
+		{gitHubEvent(&GitHubEvent{Action: "edited", PullRequest: merged}), "pullRequest.edited"},
+		{gitHubEvent(&GitHubEvent{Action: "edited", Issue: issue}), "issues.edited"},
+		{gitHubEvent(&GitHubEvent{Action: "closed", Issue: issue}), "issues.closed"},
 
-		{gitLabTriggerEvent(&GitLabEvent{ObjectKind: "merge_request", ObjectAttributes: ObjectAttributes{Action: "merge"}}), "pullRequest.merged"},
-		{gitLabTriggerEvent(&GitLabEvent{ObjectKind: "merge_request", ObjectAttributes: ObjectAttributes{Action: "update"}}), "pullRequest.edited"},
-		{gitLabTriggerEvent(&GitLabEvent{ObjectKind: "issue", ObjectAttributes: ObjectAttributes{Action: "update"}}), "issues.edited"},
+		{gitLabEvent(&GitLabEvent{ObjectKind: "merge_request", ObjectAttributes: ObjectAttributes{Action: "merge"}}), "pullRequest.merged"},
+		{gitLabEvent(&GitLabEvent{ObjectKind: "merge_request", ObjectAttributes: ObjectAttributes{Action: "update"}}), "pullRequest.edited"},
+		{gitLabEvent(&GitLabEvent{ObjectKind: "issue", ObjectAttributes: ObjectAttributes{Action: "update"}}), "issues.edited"},
+		{gitLabEvent(&GitLabEvent{ObjectKind: "push"}), "push.defaultBranch"},
 
-		{giteaTriggerEvent("issues", &GiteaEvent{Action: "edited"}), "issues.edited"},
-		{giteaTriggerEvent("pull_request", &GiteaEvent{Action: "closed", PullRequest: &GiteaPullRequest{Merged: true}}), "pullRequest.merged"},
-		{giteaTriggerEvent("pull_request", &GiteaEvent{Action: "closed", PullRequest: giteaPR}), "pullRequest.closed"},
-		{giteaTriggerEvent("pull_request", &GiteaEvent{Action: "reopened", PullRequest: giteaPR}), "pullRequest.reopened"},
-		{giteaTriggerEvent("pull_request", &GiteaEvent{Action: "edited", PullRequest: giteaPR}), "pullRequest.edited"},
-		{giteaTriggerEvent("pull_request", &GiteaEvent{Action: "edited", PullRequest: &GiteaPullRequest{Merged: true}}), "pullRequest.edited"},
+		{giteaEvent("issues", &GiteaEvent{Action: "edited"}), "issues.edited"},
+		{giteaEvent("pull_request", &GiteaEvent{Action: "closed", PullRequest: &GiteaPullRequest{Merged: true}}), "pullRequest.merged"},
+		{giteaEvent("pull_request", &GiteaEvent{Action: "closed", PullRequest: giteaPR}), "pullRequest.closed"},
+		{giteaEvent("pull_request", &GiteaEvent{Action: "reopened", PullRequest: giteaPR}), "pullRequest.reopened"},
+		{giteaEvent("pull_request", &GiteaEvent{Action: "edited", PullRequest: giteaPR}), "pullRequest.edited"},
+		{giteaEvent("pull_request", &GiteaEvent{Action: "edited", PullRequest: &GiteaPullRequest{Merged: true}}), "pullRequest.edited"},
+		{giteaEvent("push", &GiteaEvent{}), "push.defaultBranch"},
 
-		{forgejoTriggerEvent("issues", &ForgejoEvent{Action: "edited"}), "issues.edited"},
-		{forgejoTriggerEvent("pull_request", &ForgejoEvent{Action: "closed", PullRequest: &ForgejoPullRequest{Merged: true}}), "pullRequest.merged"},
-		{forgejoTriggerEvent("pull_request", &ForgejoEvent{Action: "reopened", PullRequest: forgejoPR}), "pullRequest.reopened"},
-		{forgejoTriggerEvent("pull_request", &ForgejoEvent{Action: "edited", PullRequest: &ForgejoPullRequest{Merged: true}}), "pullRequest.edited"},
+		{forgejoEvent("issues", &ForgejoEvent{Action: "edited"}), "issues.edited"},
+		{forgejoEvent("pull_request", &ForgejoEvent{Action: "closed", PullRequest: &ForgejoPullRequest{Merged: true}}), "pullRequest.merged"},
+		{forgejoEvent("pull_request", &ForgejoEvent{Action: "reopened", PullRequest: forgejoPR}), "pullRequest.reopened"},
+		{forgejoEvent("pull_request", &ForgejoEvent{Action: "edited", PullRequest: &ForgejoPullRequest{Merged: true}}), "pullRequest.edited"},
+		{forgejoEvent("push", &ForgejoEvent{}), "push.defaultBranch"},
 
-		{bitbucketTriggerEvent("pullrequest:fulfilled"), "pullRequest.merged"},
-		{bitbucketTriggerEvent("pullrequest:rejected"), "pullRequest.closed"},
-		{bitbucketTriggerEvent("pullrequest:updated"), "pullRequest.edited"},
+		{bitbucketEvent("pullrequest:fulfilled", bitbucketPR), "pullRequest.merged"},
+		{bitbucketEvent("pullrequest:rejected", bitbucketPR), "pullRequest.closed"},
+		{bitbucketEvent("pullrequest:updated", bitbucketPR), "pullRequest.edited"},
 	}
 	for _, tt := range tests {
-		if tt.got.String() != tt.want {
-			t.Errorf("got %s, want %s", tt.got, tt.want)
+		if tt.got.event.String() != tt.want {
+			t.Errorf("got %s, want %s", tt.got.event, tt.want)
 		}
 	}
 }
 
-// An edit of an already-merged pull request must pass the checkbox check like
-// any other edit instead of counting as a merge.
-func TestEditOfMergedPullRequestNeedsCheckbox(t *testing.T) {
-	if ok, _ := isValidGitHubEvent(&GitHubEvent{Action: "edited", PullRequest: &GitHubPullRequest{Merged: true, Body: "title fix"}}); ok {
-		t.Error("github: edit of merged PR without checkbox accepted")
+// The trigger rules apply to the normalized event, the same on every provider.
+func TestWebhookEventIgnoredReason(t *testing.T) {
+	const (
+		checked   = "<!-- rebase-check -->\n- [x] rebase"
+		unchecked = "<!-- rebase-check -->\n- [ ] rebase"
+		foreign   = "fixes a typo\n- [x] done"
+	)
+	pr := func(e api.PullRequestTriggerEvent, body string) webhookEvent {
+		return pullRequestEvent("org/repo", e, body)
 	}
-	if ok, _ := isValidGiteaEvent("pull_request", &GiteaEvent{Action: "edited", PullRequest: &GiteaPullRequest{Merged: true, Body: "title fix"}}); ok {
-		t.Error("gitea: edit of merged PR without checkbox accepted")
+	issue := func(e api.IssueTriggerEvent, body string) webhookEvent { return issueEvent("org/repo", e, body) }
+	tests := []struct {
+		name string
+		ev   webhookEvent
+		want string
+	}{
+		{"unsupported delivery", unsupportedEvent("org/repo", "unsupported event type: release"), "unsupported event type: release"},
+		{"no repository", webhookEvent{event: triggerEvent{pullRequest: api.PullRequestMerged}}, "no repository in payload"},
+
+		{"any merge", pr(api.PullRequestMerged, ""), ""},
+		{"edit with checked checkbox", pr(api.PullRequestEdited, checked), ""},
+		{"edit without checked checkbox", pr(api.PullRequestEdited, unchecked), "not a valid renovate checkbox change"},
+		{"edit of a foreign pull request", pr(api.PullRequestEdited, foreign), "not a valid renovate checkbox change"},
+		{"edit without description", pr(api.PullRequestEdited, ""), "no description"},
+		{"close of a Renovate pull request", pr(api.PullRequestClosed, unchecked), ""},
+		{"close of a foreign pull request", pr(api.PullRequestClosed, foreign), "not a Renovate pull request"},
+		{"reopen of a Renovate pull request", pr(api.PullRequestReopened, unchecked), ""},
+
+		{"dashboard edit with checked checkbox", issue(api.IssueEdited, checked), ""},
+		{"dashboard edit without checked checkbox", issue(api.IssueEdited, unchecked), "not a valid renovate checkbox change"},
+		{"dashboard closed with checked checkbox", issue(api.IssueClosed, checked), ""},
+		{"dashboard closed without checked checkbox", issue(api.IssueClosed, unchecked), "not a valid renovate checkbox change"},
+
+		{"push to the default branch", pushEvent("org/repo", "refs/heads/main", "main", false), ""},
+		{"push to another branch", pushEvent("org/repo", "refs/heads/renovate/x", "main", false), "push is not to the default branch"},
+		{"push of a tag", pushEvent("org/repo", "refs/tags/main", "main", false), "push is not to the default branch"},
+		{"branch deletion", pushEvent("org/repo", "refs/heads/main", "main", true), "push deleted the ref"},
 	}
-	if ok, _ := isValidForgejoEvent("pull_request", &ForgejoEvent{Action: "edited", PullRequest: &ForgejoPullRequest{Merged: true, Body: "title fix"}}); ok {
-		t.Error("forgejo: edit of merged PR without checkbox accepted")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.ev.ignoredReason(); got != tt.want {
+				t.Errorf("ignoredReason() = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }

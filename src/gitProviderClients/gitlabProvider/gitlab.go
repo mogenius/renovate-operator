@@ -8,7 +8,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	api "renovate-operator/api/v1alpha1"
 	"renovate-operator/gitProviderClients"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -18,6 +20,9 @@ type GitLabClient struct {
 	Endpoint   string
 	Token      string
 	HTTPClient *http.Client
+	// TriggerEvents are the job's effective webhook trigger events. They
+	// decide the subscription of operator-managed hooks.
+	TriggerEvents api.WebhookTriggerEvents
 }
 
 func (c *GitLabClient) GetRepositoryInfo(ctx context.Context, project string) (gitProviderClients.RepositoryInfo, error) {
@@ -82,16 +87,23 @@ type gitlabHook struct {
 	TagPushEvents       bool   `json:"tag_push_events"`
 }
 
-func (h gitlabHook) toWebhook() gitProviderClients.Webhook {
+// pushEvents reports whether operator-managed hooks subscribe to push events:
+// only when the job's trigger events include push.
+func (c *GitLabClient) pushEvents() bool {
+	return slices.Contains(c.TriggerEvents.Push, api.PushDefaultBranch)
+}
+
+func (c *GitLabClient) toWebhook(h gitlabHook) gitProviderClients.Webhook {
 	return gitProviderClients.Webhook{
 		ID:  strconv.FormatInt(h.ID, 10),
 		URL: h.URL,
 		// GitLab hooks have no enabled/disabled state — existing means active.
 		Active: true,
 		// Operator-managed hooks subscribe to exactly issue + merge request
-		// events (the Renovate checkbox triggers).
+		// events (the Renovate checkbox and merge triggers), plus push
+		// events when the job triggers on them.
 		EventsUpToDate: h.IssuesEvents && h.MergeRequestsEvents &&
-			!h.PushEvents && !h.NoteEvents && !h.TagPushEvents,
+			h.PushEvents == c.pushEvents() && !h.NoteEvents && !h.TagPushEvents,
 	}
 }
 
@@ -116,7 +128,7 @@ func (c *GitLabClient) ListRepoWebhooks(ctx context.Context, project string) ([]
 			break
 		}
 		for _, hook := range hooks {
-			allHooks = append(allHooks, hook.toWebhook())
+			allHooks = append(allHooks, c.toWebhook(hook))
 		}
 		if len(hooks) < limit {
 			break
@@ -132,9 +144,11 @@ func (c *GitLabClient) CreateRepoWebhook(ctx context.Context, project string, op
 		URL: opts.URL,
 		// GitLab sends the token back in the X-Gitlab-Token header.
 		Token: opts.AuthToken,
-		// fixed subscription: the events used by the Renovate checkbox triggers
+		// the events used by the Renovate checkbox and merge triggers, plus
+		// push when the job triggers on it
 		IssuesEvents:        true,
 		MergeRequestsEvents: true,
+		PushEvents:          c.pushEvents(),
 	}
 
 	body, err := json.Marshal(payload)
@@ -151,7 +165,7 @@ func (c *GitLabClient) CreateRepoWebhook(ctx context.Context, project string, op
 	if err := decodeResponse(resp, &hook); err != nil {
 		return nil, fmt.Errorf("creating webhook: %w", err)
 	}
-	result := hook.toWebhook()
+	result := c.toWebhook(hook)
 	return &result, nil
 }
 
@@ -159,9 +173,11 @@ func (c *GitLabClient) UpdateRepoWebhook(ctx context.Context, project string, ho
 	payload := gitlabHook{
 		URL:   opts.URL,
 		Token: opts.AuthToken,
-		// fixed subscription: the events used by the Renovate checkbox triggers
+		// the events used by the Renovate checkbox and merge triggers, plus
+		// push when the job triggers on it
 		IssuesEvents:        true,
 		MergeRequestsEvents: true,
+		PushEvents:          c.pushEvents(),
 	}
 
 	body, err := json.Marshal(payload)
@@ -179,7 +195,7 @@ func (c *GitLabClient) UpdateRepoWebhook(ctx context.Context, project string, ho
 	if err := decodeResponse(resp, &hook); err != nil {
 		return nil, fmt.Errorf("updating webhook: %w", err)
 	}
-	result := hook.toWebhook()
+	result := c.toWebhook(hook)
 	return &result, nil
 }
 

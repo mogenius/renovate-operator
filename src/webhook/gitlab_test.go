@@ -72,7 +72,7 @@ func TestIsValidGitLabEvent(t *testing.T) {
 				},
 			},
 			valid:  false,
-			reason: "object kind is not merge_request or issue",
+			reason: "object kind is not merge_request, issue or push",
 		},
 		{
 			name: "no description change",
@@ -87,7 +87,7 @@ func TestIsValidGitLabEvent(t *testing.T) {
 				},
 			},
 			valid:  false,
-			reason: "no description change detected",
+			reason: "no description",
 		},
 		{
 			name: "not a valid renovate checkbox change",
@@ -113,7 +113,8 @@ func TestIsValidGitLabEvent(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			valid, reason := isValidGitLabEvent(&tt.payload)
+			reason := gitLabEvent(&tt.payload).ignoredReason()
+			valid := reason == ""
 			if valid != tt.valid || reason != tt.reason {
 				t.Errorf("expected valid=%v, reason=%q; got valid=%v, reason=%q", tt.valid, tt.reason, valid, reason)
 			}
