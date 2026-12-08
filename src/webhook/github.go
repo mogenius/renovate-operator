@@ -6,7 +6,6 @@ import (
 	"net/http"
 
 	api "renovate-operator/api/v1alpha1"
-	"renovate-operator/internal/types"
 	"renovate-operator/metricStore"
 )
 
@@ -36,6 +35,21 @@ type GitHubRepository struct {
 	FullName string `json:"full_name"`
 }
 
+// GitHubPushEvent is the payload of a GitHub "push" webhook event.
+type GitHubPushEvent struct {
+	// Ref is the full ref that was pushed, e.g. "refs/heads/main".
+	Ref string `json:"ref"`
+	// Deleted is true when the push deleted the ref.
+	Deleted    bool                 `json:"deleted"`
+	Repository GitHubPushRepository `json:"repository"`
+}
+
+// GitHubPushRepository is the repository object of a push payload.
+type GitHubPushRepository struct {
+	FullName      string `json:"full_name"`
+	DefaultBranch string `json:"default_branch"`
+}
+
 func (s *Server) githubWebhook(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	const provider = "github"
@@ -47,120 +61,62 @@ func (s *Server) githubWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	switch event := r.Header.Get("X-GitHub-Event"); event {
+	event := r.Header.Get("X-GitHub-Event")
+	switch event {
 	case "repository":
 		s.githubRepositoryEvent(ctx, w, r, body)
-		return
-	case "push":
-		s.githubPushEvent(ctx, w, r, body)
 		return
 	case githubEventInstallation, githubEventInstallationRepositories:
 		s.githubInstallationWebhook(w, r, body, event)
 		return
 	}
+	s.handleTrigger(ctx, w, r, provider, event, body, parseGitHubTrigger)
+}
+
+// parseGitHubTrigger is the triggerParser for GitHub deliveries.
+func parseGitHubTrigger(event string, body []byte) (webhookEvent, error) {
+	if event == "push" {
+		var payload GitHubPushEvent
+		if err := json.Unmarshal(body, &payload); err != nil {
+			return webhookEvent{}, err
+		}
+		return pushEvent(payload.Repository.FullName, payload.Ref, payload.Repository.DefaultBranch, payload.Deleted), nil
+	}
 
 	var payload GitHubEvent
 	if err := json.Unmarshal(body, &payload); err != nil {
-		metricStore.IncWebhookPayloadDecodeFailure(ctx, provider)
-		metricStore.IncWebhookRequest(ctx, provider, "rejected")
-		s.logger.Error(err, "failed to decode github webhook payload. Not processing.")
-		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "failed to decode payload"})
-		return
+		return webhookEvent{}, err
 	}
+	return gitHubEvent(&payload), nil
+}
 
-	valid, reason := isValidGitHubEvent(&payload)
-	if !valid {
-		metricStore.IncWebhookRequest(ctx, provider, "ignored")
-		s.logger.Info("ignoring github webhook event", "reason", reason)
-		s.writeJSON(w, http.StatusOK, map[string]string{"message": "event ignored", "reason": reason})
-		return
-	}
-
-	namespace := r.URL.Query().Get("namespace")
-	jobName := r.URL.Query().Get("job")
+// gitHubEvent translates a pull request or issue delivery.
+func gitHubEvent(payload *GitHubEvent) webhookEvent {
 	project := payload.Repository.FullName
-
-	checker := buildAuthCheckerFromRequest(r, body, s.manager)
-	jobId, job, err := FindAndAuthenticateJob(ctx, s.manager, namespace, jobName, project, checker)
-	if err != nil {
-		s.recordResolverAuthFailure(ctx, provider, err, signatureWasUsed(r))
-		metricStore.IncWebhookRequest(ctx, provider, "rejected")
-		s.logger.Info("webhook resolve failed", "project", project, "error", err)
-		s.handleResolverError(w, err)
-		return
-	}
-	if s.ignoreTriggerEvent(ctx, w, provider, job, gitHubTriggerEvent(&payload)) {
-		return
-	}
-
-	s.logger.Info("received github event", "repository", project, "action", payload.Action, "priority", 1)
-	err = s.manager.UpdateProjectStatus(
-		ctx,
-		project,
-		jobId,
-		&types.RenovateStatusUpdate{
-			Status:   api.JobStatusScheduled,
-			Priority: 1,
-		},
-	)
-	if s.handleUpdateProjectStatusError(w, err, project, jobId.Name, jobId.Namespace) {
-		metricStore.IncWebhookRequest(ctx, provider, "rejected")
-		return
-	}
-
-	metricStore.IncWebhookRequest(ctx, provider, "accepted")
-	s.writeJSON(w, http.StatusAccepted, map[string]string{"message": "renovate job scheduled", "repository": project})
-}
-
-func isValidGitHubEvent(payload *GitHubEvent) (bool, string) {
 	if payload.Action != "edited" && payload.Action != "closed" {
-		return false, "event action is not edited or closed"
+		return unsupportedEvent(project, "event action is not edited or closed")
 	}
+	closed := payload.Action == "closed"
 
-	if payload.PullRequest == nil && payload.Issue == nil {
-		return false, "event is neither pull request nor issue"
-	}
-
-	if isGitHubMergeEvent(payload) {
-		return true, ""
-	}
-
-	if (payload.PullRequest == nil || payload.PullRequest.Body == "") &&
-		(payload.Issue == nil || payload.Issue.Body == "") {
-		return false, "no body change detected"
-	}
-
-	var currentBody string
-	if payload.PullRequest != nil {
-		currentBody = payload.PullRequest.Body
-	} else if payload.Issue != nil {
-		currentBody = payload.Issue.Body
-	}
-
-	if !verifyRenovateDescriptionChange(currentBody) {
-		return false, "not a valid renovate checkbox change"
-	}
-	return true, ""
-}
-
-// isGitHubMergeEvent is the close of a merged pull request; later edits of a
-// merged pull request carry merged=true too.
-func isGitHubMergeEvent(payload *GitHubEvent) bool {
-	return payload.Action == "closed" && payload.PullRequest != nil && payload.PullRequest.Merged
-}
-
-// gitHubTriggerEvent normalizes an event that passed isValidGitHubEvent.
-func gitHubTriggerEvent(payload *GitHubEvent) triggerEvent {
 	switch {
-	case isGitHubMergeEvent(payload):
-		return triggerEvent{pullRequest: api.PullRequestMerged}
-	case payload.PullRequest != nil && payload.Action == "closed":
-		return triggerEvent{pullRequest: api.PullRequestClosed}
 	case payload.PullRequest != nil:
-		return triggerEvent{pullRequest: api.PullRequestEdited}
-	case payload.Action == "closed":
-		return triggerEvent{issue: api.IssueClosed}
+		event := api.PullRequestEdited
+		if closed {
+			// later edits of a merged pull request carry merged=true too,
+			// so only its close counts as the merge
+			event = api.PullRequestClosed
+			if payload.PullRequest.Merged {
+				event = api.PullRequestMerged
+			}
+		}
+		return pullRequestEvent(project, event, payload.PullRequest.Body)
+	case payload.Issue != nil:
+		event := api.IssueEdited
+		if closed {
+			event = api.IssueClosed
+		}
+		return issueEvent(project, event, payload.Issue.Body)
 	default:
-		return triggerEvent{issue: api.IssueEdited}
+		return unsupportedEvent(project, "event is neither pull request nor issue")
 	}
 }

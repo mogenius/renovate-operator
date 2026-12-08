@@ -183,14 +183,14 @@ Events are grouped by kind; GitLab merge requests count as `pullRequest`:
 | ----------------------- | ------------------------------------------------------------------------------------------------ | --------------------------------- |
 | `pullRequest: edited`   | a Renovate checkbox is ticked in the PR/MR description                                           | all                               |
 | `pullRequest: merged`   | any PR/MR is merged                                                                              | all                               |
-| `pullRequest: closed`   | a Renovate PR is closed without merging (GitHub: only with a ticked checkbox in its description) | GitHub, Gitea, Forgejo, Bitbucket |
+| `pullRequest: closed`   | a Renovate PR is closed without merging                                                          | GitHub, Gitea, Forgejo, Bitbucket |
 | `pullRequest: reopened` | a Renovate PR is reopened                                                                        | Gitea, Forgejo                    |
 | `issues: edited`        | a checkbox is ticked in the Dependency Dashboard                                                 | GitHub, GitLab, Gitea, Forgejo    |
 | `issues: closed`        | the Dependency Dashboard is closed with a checkbox ticked                                        | GitHub                            |
-| `push: defaultBranch`   | a commit is pushed to the repository's default branch (opt-in)                                   | GitHub                            |
+| `push: defaultBranch`   | a commit is pushed to the repository's default branch (opt-in)                                   | GitHub, GitLab, Gitea, Forgejo    |
 
 `push` is never part of the default, because selecting it also subscribes the webhooks managed by
-[webhook sync](sync.md) to push events. See [GitHub push events](github.md#push-events-opt-in).
+[webhook sync](sync.md) to push events. See [Push events](#push-events-opt-in).
 
 To change this for the whole operator, set the Helm value `webhook.triggerOnEvent` (environment
 variable `WEBHOOK_TRIGGER_ON_EVENT`, as JSON). Left unset, every pull request and issue event
@@ -224,6 +224,46 @@ spec:
 
 Events filtered out this way are answered with `200 OK` and a reason such as
 `"trigger event disabled: pullRequest.merged"`.
+
+### Push events (opt-in)
+
+A RenovateJob can also run Renovate for a project when a commit is pushed to the project's
+default branch, for example a direct push that changes `renovate.json` or a dependency file. Merged
+pull requests already trigger a run; this covers pushes that do not go through a pull request.
+Supported on GitHub, GitLab, Gitea and Forgejo. Bitbucket Cloud push payloads do not name the
+repository's default branch, so Bitbucket does not handle push events.
+
+Select `push: defaultBranch` in the job's `triggerOnEvent` list, together with the other events the
+job should keep:
+
+```yaml
+spec:
+  webhook:
+    enabled: true
+    triggerOnEvent:
+      pullRequest: [edited, merged, closed, reopened]
+      issues: [edited, closed]
+      push: [defaultBranch]
+```
+
+To enable it for every job that does not set its own list, add `push: [defaultBranch]` to the Helm
+value `webhook.triggerOnEvent` instead.
+
+When webhook sync is enabled, the operator adds push events to the webhooks it manages for a job
+whose trigger events include `push`, and removes them again when they no longer do. For manually
+configured webhooks, subscribe to push events yourself (see the platform pages).
+
+Only pushes to the repository's default branch schedule a run. Pushes to other branches (including
+Renovate's own `renovate/*` branches), tags, and branch deletions are ignored. Matching, the
+`namespace` and `job` query parameters, and authentication work as for the checkbox events, but
+only jobs of the endpoint's provider whose trigger events include `push` are candidates. A push that
+no such job owns is acknowledged with `200 OK`, so a subscription broader than the opted-in jobs
+does not produce failed deliveries.
+
+Merging a pull request into the default branch also pushes to it. With both `pullRequest: merged`
+and `push: defaultBranch` selected, a merge delivers both events; they arrive together and usually
+schedule a single run. When Renovate itself pushes to the default branch (for example with
+`automergeType: branch`), that push triggers another run too.
 
 ## Notes and best practices
 

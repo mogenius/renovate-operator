@@ -16,7 +16,6 @@ import (
 	"renovate-operator/internal/telemetry"
 	"renovate-operator/internal/utils"
 	"renovate-operator/metricStore"
-	"slices"
 	"strings"
 	"time"
 
@@ -68,7 +67,7 @@ func (f *gitProviderClientFactory) NewClient(ctx context.Context, job *api.Renov
 		return nil, fmt.Errorf("failed to read platform token for fork filtering: %w", err)
 	}
 
-	return buildClient(platform, endpoint, token, f.triggersOnPush(job))
+	return buildClient(platform, endpoint, token, job.Spec.Webhook.TriggerEvents(f.triggerEvents))
 }
 
 func (f *gitProviderClientFactory) NewClientWithTokenRef(ctx context.Context, job *api.RenovateJob, ref *api.RenovateSecretKeyReference) (gitProviderClients.GitProviderClient, error) {
@@ -114,11 +113,7 @@ func (f *gitProviderClientFactory) NewClientWithTokenRef(ctx context.Context, jo
 		}
 	}
 
-	return buildClient(platform, endpoint, token, f.triggersOnPush(job))
-}
-
-func (f *gitProviderClientFactory) triggersOnPush(job *api.RenovateJob) bool {
-	return slices.Contains(job.Spec.Webhook.TriggerEvents(f.triggerEvents).Push, api.PushDefaultBranch)
+	return buildClient(platform, endpoint, token, job.Spec.Webhook.TriggerEvents(f.triggerEvents))
 }
 
 // validateEndpoint bounds the host the platform client will authenticate to. An
@@ -134,9 +129,10 @@ func (f *gitProviderClientFactory) validateEndpoint(ctx context.Context, endpoin
 	return nil
 }
 
-// buildClient creates the platform client. pushEvents only affects GitHub, the
-// one platform whose push events the webhook server handles.
-func buildClient(platform, endpoint, token string, pushEvents bool) (gitProviderClients.GitProviderClient, error) {
+// buildClient creates the platform client. triggerEvents are the job's
+// effective webhook trigger events; each provider derives the subscription of
+// its operator-managed hooks from them.
+func buildClient(platform, endpoint, token string, triggerEvents api.WebhookTriggerEvents) (gitProviderClients.GitProviderClient, error) {
 
 	httpClient := &http.Client{
 		Timeout:   10 * time.Second,
@@ -145,13 +141,13 @@ func buildClient(platform, endpoint, token string, pushEvents bool) (gitProvider
 
 	switch platform {
 	case "github":
-		return &githubProvider.GitHubClient{Endpoint: endpoint, Token: token, HTTPClient: httpClient, PushEvents: pushEvents}, nil
+		return &githubProvider.GitHubClient{Endpoint: endpoint, Token: token, HTTPClient: httpClient, TriggerEvents: triggerEvents}, nil
 	case "gitlab":
-		return &gitlabProvider.GitLabClient{Endpoint: endpoint, Token: token, HTTPClient: httpClient}, nil
+		return &gitlabProvider.GitLabClient{Endpoint: endpoint, Token: token, HTTPClient: httpClient, TriggerEvents: triggerEvents}, nil
 	case "gitea":
-		return &giteaProvider.GiteaClient{Endpoint: endpoint, Token: token, HTTPClient: httpClient}, nil
+		return &giteaProvider.GiteaClient{Endpoint: endpoint, Token: token, HTTPClient: httpClient, TriggerEvents: triggerEvents}, nil
 	case "forgejo":
-		return &forgejoProvider.ForgejoClient{Endpoint: endpoint, Token: token, HTTPClient: httpClient}, nil
+		return &forgejoProvider.ForgejoClient{Endpoint: endpoint, Token: token, HTTPClient: httpClient, TriggerEvents: triggerEvents}, nil
 	case "bitbucket":
 		return &bitbucketProvider.BitbucketClient{Endpoint: endpoint, Token: token, HTTPClient: httpClient}, nil
 	default:

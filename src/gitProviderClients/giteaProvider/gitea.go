@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	api "renovate-operator/api/v1alpha1"
 	"renovate-operator/gitProviderClients"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -17,6 +19,9 @@ type GiteaClient struct {
 	Endpoint   string
 	Token      string
 	HTTPClient *http.Client
+	// TriggerEvents are the job's effective webhook trigger events. They
+	// decide the subscription of operator-managed hooks.
+	TriggerEvents api.WebhookTriggerEvents
 }
 
 func (c *GiteaClient) GetRepositoryInfo(ctx context.Context, project string) (gitProviderClients.RepositoryInfo, error) {
@@ -86,22 +91,37 @@ type giteaHookConfig struct {
 	ContentType string `json:"content_type"`
 }
 
-// giteaWebhookEvents is the fixed subscription for operator-managed hooks:
-// just the base issue and pull request events. The aggregate names "issues"/
-// "pull_request" would enable every sub-event (assign, label, milestone,
-// comment, review, sync), which the operator never needs.
-var giteaWebhookEvents = []string{"issues_only", "pull_request_only"}
+// webhookEvents is the subscription for operator-managed hooks: just the base
+// issue and pull request events, plus push when the job triggers on it. The
+// aggregate names "issues"/"pull_request" would enable every sub-event
+// (assign, label, milestone, comment, review, sync), which the operator never
+// needs.
+func (c *GiteaClient) webhookEvents() []string {
+	if c.pushEvents() {
+		return []string{"issues_only", "pull_request_only", "push"}
+	}
+	return []string{"issues_only", "pull_request_only"}
+}
 
-// giteaReportedEvents is how the hooks API reports that subscription back:
-// the enabled base flags are listed as "issues"/"pull_request".
-var giteaReportedEvents = []string{"issues", "pull_request"}
+// reportedEvents is how the hooks API reports the webhookEvents subscription
+// back: the enabled base flags are listed as "issues"/"pull_request".
+func (c *GiteaClient) reportedEvents() []string {
+	if c.pushEvents() {
+		return []string{"issues", "pull_request", "push"}
+	}
+	return []string{"issues", "pull_request"}
+}
 
-func (h giteaHook) toWebhook() gitProviderClients.Webhook {
+func (c *GiteaClient) pushEvents() bool {
+	return slices.Contains(c.TriggerEvents.Push, api.PushDefaultBranch)
+}
+
+func (c *GiteaClient) toWebhook(h giteaHook) gitProviderClients.Webhook {
 	return gitProviderClients.Webhook{
 		ID:             strconv.FormatInt(h.ID, 10),
 		URL:            h.Config.URL,
 		Active:         h.Active,
-		EventsUpToDate: eventsEqual(h.Events, giteaReportedEvents),
+		EventsUpToDate: eventsEqual(h.Events, c.reportedEvents()),
 	}
 }
 
@@ -143,7 +163,7 @@ func (c *GiteaClient) ListRepoWebhooks(ctx context.Context, project string) ([]g
 			break
 		}
 		for _, hook := range hooks {
-			allHooks = append(allHooks, hook.toWebhook())
+			allHooks = append(allHooks, c.toWebhook(hook))
 		}
 		if len(hooks) < limit {
 			break
@@ -161,7 +181,7 @@ func (c *GiteaClient) CreateRepoWebhook(ctx context.Context, project string, opt
 			URL:         opts.URL,
 			ContentType: "json",
 		},
-		Events: giteaWebhookEvents,
+		Events: c.webhookEvents(),
 		Active: opts.Active,
 	}
 	if opts.AuthToken != "" {
@@ -183,7 +203,7 @@ func (c *GiteaClient) CreateRepoWebhook(ctx context.Context, project string, opt
 	if err := decodeResponse(resp, &hook); err != nil {
 		return nil, fmt.Errorf("creating webhook: %w", err)
 	}
-	result := hook.toWebhook()
+	result := c.toWebhook(hook)
 	return &result, nil
 }
 
@@ -193,7 +213,7 @@ func (c *GiteaClient) UpdateRepoWebhook(ctx context.Context, project string, hoo
 			URL:         opts.URL,
 			ContentType: "json",
 		},
-		Events: giteaWebhookEvents,
+		Events: c.webhookEvents(),
 		Active: opts.Active,
 	}
 	if opts.AuthToken != "" {
@@ -215,7 +235,7 @@ func (c *GiteaClient) UpdateRepoWebhook(ctx context.Context, project string, hoo
 	if err := decodeResponse(resp, &hook); err != nil {
 		return nil, fmt.Errorf("updating webhook: %w", err)
 	}
-	result := hook.toWebhook()
+	result := c.toWebhook(hook)
 	return &result, nil
 }
 

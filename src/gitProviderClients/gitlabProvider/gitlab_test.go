@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	api "renovate-operator/api/v1alpha1"
 	"renovate-operator/gitProviderClients"
 	"testing"
 )
@@ -199,4 +200,55 @@ func TestDeleteRepoWebhook(t *testing.T) {
 
 func newTestClient(url string) *GitLabClient {
 	return &GitLabClient{Endpoint: url, Token: "test-token", HTTPClient: http.DefaultClient}
+}
+
+func TestPushEventsSubscription(t *testing.T) {
+	var written gitlabHook
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			_ = json.NewDecoder(r.Body).Decode(&written)
+			written.ID = 42
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(written)
+			return
+		}
+		_ = json.NewEncoder(w).Encode([]gitlabHook{
+			{ID: 1, IssuesEvents: true, MergeRequestsEvents: true},
+			{ID: 2, IssuesEvents: true, MergeRequestsEvents: true, PushEvents: true},
+		})
+	}))
+	defer srv.Close()
+
+	tests := []struct {
+		name     string
+		triggers api.WebhookTriggerEvents
+		wantPush bool
+		upToDate map[string]bool
+	}{
+		{"without push", api.DefaultWebhookTriggerEvents(), false, map[string]bool{"1": true, "2": false}},
+		{"with push", api.WebhookTriggerEvents{Push: []api.PushTriggerEvent{api.PushDefaultBranch}}, true, map[string]bool{"1": false, "2": true}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := newTestClient(srv.URL)
+			client.TriggerEvents = tt.triggers
+
+			if _, err := client.CreateRepoWebhook(context.Background(), "group/repo1", gitProviderClients.CreateWebhookOptions{URL: "https://example.com/webhook"}); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !written.IssuesEvents || !written.MergeRequestsEvents || written.PushEvents != tt.wantPush {
+				t.Errorf("expected issue+MR subscription with push=%v, got %+v", tt.wantPush, written)
+			}
+
+			hooks, err := client.ListRepoWebhooks(context.Background(), "group/repo1")
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			for _, hook := range hooks {
+				if hook.EventsUpToDate != tt.upToDate[hook.ID] {
+					t.Errorf("hook %s: expected EventsUpToDate=%v, got %v", hook.ID, tt.upToDate[hook.ID], hook.EventsUpToDate)
+				}
+			}
+		})
+	}
 }

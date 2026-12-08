@@ -35,6 +35,7 @@ spec:
 6. Select individual events:
    - **Pull requests** (for PR checkbox interactions, close, and reopen events)
    - **Issues** (for Dependency Dashboard interactions)
+   - **Push** (only with [`push: defaultBranch`](webhook.md#push-events-opt-in))
 7. Ensure **Active** is checked
 
 The operator automatically finds the RenovateJob that owns the repository by matching the incoming repository name against discovered projects. If you have multiple RenovateJobs and want to target a specific one, append `namespace` and/or `job` as query parameters:
@@ -66,3 +67,7 @@ The webhook triggers a Renovate run for the following pull request actions:
 - **reopened**: When a Renovate PR is reopened
 
 Only pull requests containing Renovate's HTML comment markers (e.g., `<!-- rebase-check -->`) are processed; all other PR events are ignored.
+
+### Push
+
+With [`push: defaultBranch`](webhook.md#push-events-opt-in) selected, a push to the repository's default branch triggers a Renovate run. Pushes to other branches, tags and branch deletions are ignored.

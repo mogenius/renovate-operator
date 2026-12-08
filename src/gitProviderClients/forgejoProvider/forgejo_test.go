@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	api "renovate-operator/api/v1alpha1"
 	"renovate-operator/gitProviderClients"
 	"testing"
 )
@@ -159,5 +160,60 @@ func TestDeleteRepoWebhook_NotFoundIsSuccess(t *testing.T) {
 	c := NewClient(srv.URL, "test-token")
 	if err := c.DeleteRepoWebhook(context.Background(), "org/repo1", "42"); err != nil {
 		t.Fatalf("expected nil error for already-deleted webhook, got: %v", err)
+	}
+}
+
+func TestPushEventsSubscription(t *testing.T) {
+	var written []string
+	handler := http.NewServeMux()
+	handler.HandleFunc("/api/v1/repos/org/repo1/hooks", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			var payload forgejoHook
+			_ = json.NewDecoder(r.Body).Decode(&payload)
+			written = payload.Events
+			payload.ID = 42
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(payload)
+			return
+		}
+		_ = json.NewEncoder(w).Encode([]forgejoHook{
+			{ID: 1, Events: []string{"issues", "pull_request"}, Active: true},
+			{ID: 2, Events: []string{"pull_request", "push", "issues"}, Active: true},
+		})
+	})
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+
+	tests := []struct {
+		name       string
+		triggers   api.WebhookTriggerEvents
+		wantEvents []string
+		upToDate   map[string]bool
+	}{
+		{"without push", api.DefaultWebhookTriggerEvents(), []string{"issues_only", "pull_request_only"}, map[string]bool{"1": true, "2": false}},
+		{"with push", api.WebhookTriggerEvents{Push: []api.PushTriggerEvent{api.PushDefaultBranch}}, []string{"issues_only", "pull_request_only", "push"}, map[string]bool{"1": false, "2": true}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := NewClient(srv.URL, "test-token")
+			client.TriggerEvents = tt.triggers
+
+			if _, err := client.CreateRepoWebhook(context.Background(), "org/repo1", gitProviderClients.CreateWebhookOptions{URL: "https://example.com/webhook", Active: true}); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !eventsEqual(written, tt.wantEvents) {
+				t.Errorf("expected subscription %v, got %v", tt.wantEvents, written)
+			}
+
+			hooks, err := client.ListRepoWebhooks(context.Background(), "org/repo1")
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			for _, hook := range hooks {
+				if hook.EventsUpToDate != tt.upToDate[hook.ID] {
+					t.Errorf("hook %s: expected EventsUpToDate=%v, got %v", hook.ID, tt.upToDate[hook.ID], hook.EventsUpToDate)
+				}
+			}
+		})
 	}
 }

@@ -93,7 +93,7 @@ func TestGiteaEventValidation(t *testing.T) {
 				Repository: GiteaRepository{FullName: "example/repo"},
 			},
 			valid:  false,
-			reason: "no issue body",
+			reason: "no description",
 		},
 		{
 			name:  "issue edited with nil issue",
@@ -103,7 +103,7 @@ func TestGiteaEventValidation(t *testing.T) {
 				Repository: GiteaRepository{FullName: "example/repo"},
 			},
 			valid:  false,
-			reason: "no issue body",
+			reason: "no description",
 		},
 
 		// Pull request events
@@ -131,7 +131,7 @@ func TestGiteaEventValidation(t *testing.T) {
 				Repository: GiteaRepository{FullName: "example/repo"},
 			},
 			valid:  false,
-			reason: "no checked checkbox",
+			reason: "not a valid renovate checkbox change",
 		},
 		{
 			name:  "renovate PR with empty body",
@@ -144,7 +144,7 @@ func TestGiteaEventValidation(t *testing.T) {
 				Repository: GiteaRepository{FullName: "example/repo"},
 			},
 			valid:  false,
-			reason: "no pull request body",
+			reason: "no description",
 		},
 		{
 			name:  "renovate PR closed",
@@ -183,7 +183,7 @@ func TestGiteaEventValidation(t *testing.T) {
 				Repository: GiteaRepository{FullName: "example/repo"},
 			},
 			valid:  false,
-			reason: "not a Renovate pull request",
+			reason: "not a valid renovate checkbox change",
 		},
 		{
 			name:  "renovate PR opened is ignored",
@@ -224,13 +224,13 @@ func TestGiteaEventValidation(t *testing.T) {
 
 		// Unsupported events
 		{
-			name:  "push event is not supported",
+			name:  "push without a default branch is ignored",
 			event: "push",
 			payload: GiteaEvent{
 				Repository: GiteaRepository{FullName: "example/repo"},
 			},
 			valid:  false,
-			reason: "unsupported event type: push",
+			reason: "push is not to the default branch",
 		},
 		{
 			name:  "issue_comment event is not supported",
@@ -254,7 +254,8 @@ func TestGiteaEventValidation(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			valid, reason := isValidGiteaEvent(tt.event, &tt.payload)
+			reason := giteaEvent(tt.event, &tt.payload).ignoredReason()
+			valid := reason == ""
 			if valid != tt.valid || reason != tt.reason {
 				t.Errorf("expected valid=%v, reason=%q; got valid=%v, reason=%q", tt.valid, tt.reason, valid, reason)
 			}

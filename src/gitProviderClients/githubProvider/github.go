@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	api "renovate-operator/api/v1alpha1"
 	"renovate-operator/gitProviderClients"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -17,9 +19,9 @@ type GitHubClient struct {
 	Endpoint   string
 	Token      string
 	HTTPClient *http.Client
-	// PushEvents adds the push event to the subscription of operator-managed
-	// hooks, for jobs whose trigger events include push.
-	PushEvents bool
+	// TriggerEvents are the job's effective webhook trigger events. They
+	// decide the subscription of operator-managed hooks.
+	TriggerEvents api.WebhookTriggerEvents
 }
 
 func (c *GitHubClient) GetRepositoryInfo(ctx context.Context, project string) (gitProviderClients.RepositoryInfo, error) {
@@ -84,9 +86,9 @@ type githubHookConfig struct {
 
 // webhookEvents is the subscription for operator-managed hooks: the issue and
 // pull request events used by the Renovate checkbox and merge triggers, plus
-// push when the job opted into push triggers.
+// push when the job's trigger events include it.
 func (c *GitHubClient) webhookEvents() []string {
-	if c.PushEvents {
+	if slices.Contains(c.TriggerEvents.Push, api.PushDefaultBranch) {
 		return []string{"issues", "pull_request", "push"}
 	}
 	return []string{"issues", "pull_request"}

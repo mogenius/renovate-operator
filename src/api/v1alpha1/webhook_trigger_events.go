@@ -37,8 +37,8 @@ const (
 	IssueClosed IssueTriggerEvent = "closed"
 )
 
-// PushTriggerEvent is a push event that can trigger a Renovate run. Only
-// GitHub push events are handled.
+// PushTriggerEvent is a push event that can trigger a Renovate run (GitHub,
+// GitLab, Gitea, Forgejo; Bitbucket push payloads lack the default branch).
 // +kubebuilder:validation:Enum=defaultBranch
 type PushTriggerEvent string
 
