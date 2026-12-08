@@ -139,10 +139,13 @@ curl -X POST \
 All webhook endpoints (`/schedule`, `/github`, `/gitlab`, `/forgejo`, `/gitea`) use the same resolution logic to find the target RenovateJob:
 
 1. List all RenovateJobs with `webhook.enabled: true`.
-2. Filter by `namespace` and `job` query parameters if provided.
-3. Filter to jobs that have the incoming project in their discovered project list.
-4. If authentication is enabled on a job, validate the request credential against it.
-5. The first job that passes authentication (or has authentication disabled) is used.
+2. For the platform endpoints (`/github`, `/gitlab`, `/forgejo`, `/gitea`, `/bitbucket`), keep only
+   jobs whose `spec.provider.name` (possibly inherited from a template) is that platform.
+   `/schedule` does not apply this filter.
+3. Filter by `namespace` and `job` query parameters if provided.
+4. Filter to jobs that have the incoming project in their discovered project list.
+5. If authentication is enabled on a job, validate the request credential against it.
+6. The first job that passes authentication (or has authentication disabled) is used.
 
 `/schedule?all=true` does not search: it uses the job named by `namespace` and `job`, as described in
 [Trigger every project of a job](#trigger-every-project-of-a-job).
@@ -256,7 +259,7 @@ configured webhooks, subscribe to push events yourself (see the platform pages).
 Only pushes to the repository's default branch schedule a run. Pushes to other branches (including
 Renovate's own `renovate/*` branches), tags, and branch deletions are ignored. Matching, the
 `namespace` and `job` query parameters, and authentication work as for the checkbox events, but
-only jobs of the endpoint's provider whose trigger events include `push` are candidates. A push that
+only jobs whose trigger events include `push` are candidates. A push that
 no such job owns is acknowledged with `200 OK`, so a subscription broader than the opted-in jobs
 does not produce failed deliveries.
 

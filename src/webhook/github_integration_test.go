@@ -140,7 +140,7 @@ func TestGitHubWebhook_Integration(t *testing.T) {
 			updateCalled := false
 			mockManager := &mockWebhookManager{
 				listRenovateJobsFullFunc: func(ctx context.Context) ([]api.RenovateJob, error) {
-					return []api.RenovateJob{makeTestRenovateJob(tt.namespace, tt.job, tt.payload.Repository.FullName)}, nil
+					return []api.RenovateJob{makeTestRenovateJob(tt.namespace, tt.job, tt.payload.Repository.FullName, "github")}, nil
 				},
 				updateProjectStatusFunc: func(ctx context.Context, project string, jobId crdmanager.RenovateJobIdentifier, status *types.RenovateStatusUpdate) error {
 					updateCalled = true

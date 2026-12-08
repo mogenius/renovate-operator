@@ -196,12 +196,16 @@ func (s *Server) handleTrigger(ctx context.Context, w http.ResponseWriter, r *ht
 	namespace := r.URL.Query().Get("namespace")
 	jobName := r.URL.Query().Get("job")
 
-	var jobs jobLister = s.manager
+	// Only jobs whose spec.provider names this endpoint's provider are
+	// candidates: a project path alone does not identify a repository across
+	// platforms.
+	jobs := providerJobs{jobLister: s.manager, provider: provider}
 	if isPush {
 		// Filtering after resolution, as for the other events, would drop a
 		// push when a job that does not trigger on it owns the same project
 		// as one that does.
-		jobs = triggerJobs{jobLister: s.manager, provider: provider, event: ev.event, triggers: s.triggers}
+		jobs.event = ev.event
+		jobs.triggers = s.triggers
 	}
 	checker := buildAuthCheckerFromRequest(r, body, s.manager)
 	jobId, job, err := FindAndAuthenticateJob(ctx, jobs, namespace, jobName, ev.project, checker)
@@ -278,23 +282,23 @@ func isZeroSHA(sha string) bool {
 	return sha != "" && strings.Trim(sha, "0") == ""
 }
 
-// triggerJobs narrows job resolution to jobs of one provider that trigger on
-// event, before a job is picked.
-type triggerJobs struct {
+// providerJobs narrows job resolution, before a job is picked, to jobs whose
+// spec.provider is provider and, when triggers is set, that trigger on event.
+type providerJobs struct {
 	jobLister
 	provider string
 	event    triggerEvent
 	triggers func(*api.RenovateJob, triggerEvent) bool
 }
 
-func (p triggerJobs) ListEffectiveRenovateJobsFull(ctx context.Context) ([]api.RenovateJob, error) {
+func (p providerJobs) ListEffectiveRenovateJobsFull(ctx context.Context) ([]api.RenovateJob, error) {
 	jobs, err := p.jobLister.ListEffectiveRenovateJobsFull(ctx)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]api.RenovateJob, 0, len(jobs))
 	for _, job := range jobs {
-		if job.Spec.Provider.Is(p.provider) && p.triggers(&job, p.event) {
+		if job.Spec.Provider.Is(p.provider) && (p.triggers == nil || p.triggers(&job, p.event)) {
 			out = append(out, job)
 		}
 	}
