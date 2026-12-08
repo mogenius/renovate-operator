@@ -35,7 +35,7 @@ func TestWebhookRoutesOutliveTheSender(t *testing.T) {
 	var hasDeadline bool
 	mockManager := &mockWebhookManager{
 		listRenovateJobsFullFunc: func(ctx context.Context) ([]api.RenovateJob, error) {
-			return []api.RenovateJob{makeTestRenovateJob("ns", "job", "org/repo")}, nil
+			return []api.RenovateJob{makeTestRenovateJob("ns", "job", "org/repo", "gitlab")}, nil
 		},
 		updateProjectStatusFunc: func(ctx context.Context, project string, jobId crdmanager.RenovateJobIdentifier, status *types.RenovateStatusUpdate) error {
 			scheduled = true
@@ -74,7 +74,7 @@ func TestWebhookRoutesOutliveTheSender(t *testing.T) {
 
 // makeTestAuthRenovateJob builds a RenovateJob with webhook authentication enabled.
 func makeTestAuthRenovateJob(namespace, name string) api.RenovateJob {
-	job := makeTestRenovateJob(namespace, name, "org/repo")
+	job := makeTestRenovateJob(namespace, name, "org/repo", "gitlab")
 	job.Spec.Webhook.Authentication = &api.RenovateWebhookAuth{Enabled: true}
 	return job
 }
@@ -145,7 +145,7 @@ func TestScheduleAllProjects(t *testing.T) {
 		{
 			name:       "job with authentication disabled is refused",
 			url:        "/webhook/v1/schedule?all=true&job=job1&namespace=ns1",
-			jobs:       []api.RenovateJob{makeTestRenovateJob("ns1", "job1", "org/repo")},
+			jobs:       []api.RenovateJob{makeTestRenovateJob("ns1", "job1", "org/repo", "gitlab")},
 			wantStatus: http.StatusUnauthorized,
 		},
 		{

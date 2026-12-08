@@ -40,14 +40,14 @@ func pushTestServer(job api.RenovateJob, scheduled *[]string) *Server {
 }
 
 func optedInJob() api.RenovateJob {
-	job := makeTestRenovateJob("renovate", "job1", "example/repo")
+	job := makeTestRenovateJob("renovate", "job1", "example/repo", "github")
 	job.Spec.Webhook.TriggerOnEvent = &api.WebhookTriggerEvents{Push: []api.PushTriggerEvent{api.PushDefaultBranch}}
 	job.Spec.Provider = &api.RenovateProvider{Name: "github"}
 	return job
 }
 
 func plainGitHubJob() api.RenovateJob {
-	job := makeTestRenovateJob("renovate", "job1", "example/repo")
+	job := makeTestRenovateJob("renovate", "job1", "example/repo", "github")
 	job.Spec.Provider = &api.RenovateProvider{Name: "github"}
 	return job
 }
@@ -125,7 +125,7 @@ func TestGitHubPushEventRequiresAuthentication(t *testing.T) {
 }
 
 func TestGitHubPushEventPrefersOptedInJob(t *testing.T) {
-	plain := makeTestRenovateJob("renovate", "plain", "example/repo")
+	plain := makeTestRenovateJob("renovate", "plain", "example/repo", "github")
 	optedIn := optedInJob()
 	optedIn.Name = "opted-in"
 	var scheduled []string

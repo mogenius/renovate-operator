@@ -190,7 +190,7 @@ func TestGitLabWebhook_Integration(t *testing.T) {
 			updateCalled := false
 			mockManager := &mockWebhookManager{
 				listRenovateJobsFullFunc: func(ctx context.Context) ([]api.RenovateJob, error) {
-					return []api.RenovateJob{makeTestRenovateJob(tt.namespace, tt.job, tt.payload.Project.PathWithNamespace)}, nil
+					return []api.RenovateJob{makeTestRenovateJob(tt.namespace, tt.job, tt.payload.Project.PathWithNamespace, "gitlab")}, nil
 				},
 				updateProjectStatusFunc: func(ctx context.Context, project string, jobId crdmanager.RenovateJobIdentifier, status *types.RenovateStatusUpdate) error {
 					updateCalled = true
@@ -408,7 +408,7 @@ func TestGitLabWebhook_RealWorldPayload(t *testing.T) {
 	updateCalled := false
 	mockManager := &mockWebhookManager{
 		listRenovateJobsFullFunc: func(ctx context.Context) ([]api.RenovateJob, error) {
-			return []api.RenovateJob{makeTestRenovateJob("renovate-operator", "1-gitops", payload.Project.PathWithNamespace)}, nil
+			return []api.RenovateJob{makeTestRenovateJob("renovate-operator", "1-gitops", payload.Project.PathWithNamespace, "gitlab")}, nil
 		},
 		updateProjectStatusFunc: func(ctx context.Context, project string, jobId crdmanager.RenovateJobIdentifier, status *types.RenovateStatusUpdate) error {
 			updateCalled = true

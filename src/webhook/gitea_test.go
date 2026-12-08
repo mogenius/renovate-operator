@@ -29,7 +29,7 @@ func TestGiteaWebhook(t *testing.T) {
 	updateCalled := false
 	mockManager := &mockWebhookManager{
 		listRenovateJobsFullFunc: func(ctx context.Context) ([]api.RenovateJob, error) {
-			return []api.RenovateJob{makeTestRenovateJob("renovate", "job1", "example/repo")}, nil
+			return []api.RenovateJob{makeTestRenovateJob("renovate", "job1", "example/repo", "gitea")}, nil
 		},
 		updateProjectStatusFunc: func(ctx context.Context, project string, jobId crdmanager.RenovateJobIdentifier, status *types.RenovateStatusUpdate) error {
 			updateCalled = true

@@ -48,8 +48,7 @@ func postPush(server *Server, provider, ref, after string) *httptest.ResponseRec
 }
 
 func providerJob(provider string, push bool) api.RenovateJob {
-	job := makeTestRenovateJob("renovate", "job1", "example/repo")
-	job.Spec.Provider = &api.RenovateProvider{Name: provider}
+	job := makeTestRenovateJob("renovate", "job1", "example/repo", provider)
 	if push {
 		job.Spec.Webhook.TriggerOnEvent = &api.WebhookTriggerEvents{Push: []api.PushTriggerEvent{api.PushDefaultBranch}}
 	}

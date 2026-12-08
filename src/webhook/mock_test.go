@@ -167,12 +167,13 @@ func (m *mockWebhookManager) UpdateProjectStatusBatched(ctx context.Context, fn 
 // makeTestRenovateJob builds a RenovateJob with webhook enabled (auth disabled) and a single project.
 // The project name is stored in a test-only annotation so mockWebhookManager.GetProjectsForRenovateJob
 // can derive it without a real CRD lookup.
-func makeTestRenovateJob(namespace, name, project string) api.RenovateJob {
+func makeTestRenovateJob(namespace, name, project, provider string) api.RenovateJob {
 	return api.RenovateJob{
 		Name:        name,
 		Namespace:   namespace,
 		Annotations: map[string]string{testProjectAnnotation: project},
 		Spec: api.RenovateJobSpec{
+			Provider: &api.RenovateProvider{Name: provider},
 			Webhook: &api.RenovateWebhook{
 				Enabled: true,
 			},

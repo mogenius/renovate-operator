@@ -38,6 +38,11 @@ spec:
    - **Push** (only with [`push: defaultBranch`](webhook.md#push-events-opt-in))
 7. Ensure **Active** is checked
 
+> [!IMPORTANT]
+> Use the `/webhook/v1/forgejo` endpoint, not `/webhook/v1/gitea`. Forgejo also sends Gitea's
+> event header, but each endpoint only resolves jobs whose `spec.provider.name` matches it, so a
+> Forgejo job receives nothing on the Gitea endpoint.
+
 The operator automatically finds the RenovateJob that owns the repository by matching the incoming repository name against discovered projects. If you have multiple RenovateJobs and want to target a specific one, append `namespace` and/or `job` as query parameters:
 
 ```

@@ -32,7 +32,7 @@ func TestTriggerEventSelection(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			job := makeTestRenovateJob("renovate", "job1", "example/repo")
+			job := makeTestRenovateJob("renovate", "job1", "example/repo", "github")
 			job.Spec.Webhook.TriggerOnEvent = tt.job
 
 			triggered := false
@@ -62,6 +62,55 @@ func TestTriggerEventSelection(t *testing.T) {
 
 			if triggered != tt.wantTriggered {
 				t.Errorf("triggered = %v, want %v (status %d: %s)", triggered, tt.wantTriggered, w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
+// Platform endpoints only resolve jobs whose spec.provider names the
+// platform, for every event; a job without a provider is never a candidate.
+func TestTriggerRequiresMatchingProvider(t *testing.T) {
+	tests := []struct {
+		name          string
+		provider      *api.RenovateProvider
+		wantStatus    int
+		wantTriggered bool
+	}{
+		{"matching provider", &api.RenovateProvider{Name: "GitHub"}, http.StatusAccepted, true},
+		{"no provider", nil, http.StatusUnauthorized, false},
+		{"other provider", &api.RenovateProvider{Name: "gitlab"}, http.StatusUnauthorized, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			job := makeTestRenovateJob("renovate", "job1", "example/repo", "")
+			job.Spec.Provider = tt.provider
+
+			triggered := false
+			server := &Server{
+				manager: &mockWebhookManager{
+					listRenovateJobsFullFunc: func(ctx context.Context) ([]api.RenovateJob, error) {
+						return []api.RenovateJob{job}, nil
+					},
+					updateProjectStatusFunc: func(ctx context.Context, project string, jobId crdmanager.RenovateJobIdentifier, status *types.RenovateStatusUpdate) error {
+						triggered = true
+						return nil
+					},
+				},
+				logger: logr.Discard(),
+			}
+
+			body, _ := json.Marshal(GitHubEvent{
+				Action:      "closed",
+				PullRequest: &GitHubPullRequest{Merged: true},
+				Repository:  GitHubRepository{FullName: "example/repo"},
+			})
+			req := httptest.NewRequest(http.MethodPost, "/webhook/v1/github", bytes.NewReader(body))
+			req.Header.Set("X-GitHub-Event", "pull_request")
+			w := httptest.NewRecorder()
+			server.githubWebhook(w, req)
+
+			if w.Code != tt.wantStatus || triggered != tt.wantTriggered {
+				t.Errorf("got status %d, triggered %v; want %d, %v (%s)", w.Code, triggered, tt.wantStatus, tt.wantTriggered, w.Body.String())
 			}
 		})
 	}
