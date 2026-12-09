@@ -135,6 +135,7 @@ func TestTriggerEventMapping(t *testing.T) {
 		{gitHubEvent(&GitHubEvent{Action: "edited", PullRequest: merged}), "pullRequest.edited"},
 		{gitHubEvent(&GitHubEvent{Action: "edited", Issue: issue}), "issues.edited"},
 		{gitHubEvent(&GitHubEvent{Action: "closed", Issue: issue}), "issues.closed"},
+		{checkSuiteEvent("org/repo", "renovate/x", "success"), "checkSuite.succeeded"},
 
 		{gitLabEvent(&GitLabEvent{ObjectKind: "merge_request", ObjectAttributes: ObjectAttributes{Action: "merge"}}), "pullRequest.merged"},
 		{gitLabEvent(&GitLabEvent{ObjectKind: "merge_request", ObjectAttributes: ObjectAttributes{Action: "update"}}), "pullRequest.edited"},
@@ -203,6 +204,10 @@ func TestWebhookEventIgnoredReason(t *testing.T) {
 		{"push to another branch", pushEvent("org/repo", "refs/heads/renovate/x", "main", false), "push is not to the default branch"},
 		{"push of a tag", pushEvent("org/repo", "refs/tags/main", "main", false), "push is not to the default branch"},
 		{"branch deletion", pushEvent("org/repo", "refs/heads/main", "main", true), "push deleted the ref"},
+
+		{"check suite succeeded on a renovate branch", checkSuiteEvent("org/repo", "renovate/x", "success"), ""},
+		{"check suite failed on a renovate branch", checkSuiteEvent("org/repo", "renovate/x", "failure"), "check suite did not succeed"},
+		{"check suite succeeded on another branch", checkSuiteEvent("org/repo", "main", "success"), "check suite is not on a renovate branch"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

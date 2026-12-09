@@ -181,7 +181,7 @@ webhook:
   # -- if set to true the ui host will be used for webhooks
   unifiedWebhookHost: false
   port: 8082
-  # -- platform events that trigger a Renovate run (WEBHOOK_TRIGGER_ON_EVENT), e.g. `{pullRequest: [edited, merged], issues: [edited]}`. Values: pullRequest edited, merged, closed, reopened; issues edited, closed; push defaultBranch (all but Bitbucket). Unset (null) triggers on every pullRequest and issues event, but not on push; `{}` on none. RenovateJobs can override this with spec.webhook.triggerOnEvent.
+  # -- platform events that trigger a Renovate run (WEBHOOK_TRIGGER_ON_EVENT), e.g. `{pullRequest: [edited, merged], issues: [edited]}`. Values: pullRequest edited, merged, closed, reopened; issues edited, closed; push defaultBranch (all but Bitbucket); checkSuite succeeded (GitHub). Unset (null) triggers on every pullRequest and issues event, but not on push or checkSuite; `{}` on none. RenovateJobs can override this with spec.webhook.triggerOnEvent.
   triggerOnEvent: null
   # -- optional: override the webhook base URL (WEBHOOK_BASE_URL), e.g. when the ingress or gateway is behind a proxy.
   baseUrl: ""

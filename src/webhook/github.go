@@ -50,6 +50,22 @@ type GitHubPushRepository struct {
 	DefaultBranch string `json:"default_branch"`
 }
 
+// GitHubCheckSuiteEvent is the payload of a GitHub "check_suite" webhook
+// event.
+type GitHubCheckSuiteEvent struct {
+	Action     string           `json:"action"`
+	CheckSuite GitHubCheckSuite `json:"check_suite"`
+	Repository GitHubRepository `json:"repository"`
+}
+
+// GitHubCheckSuite is the check suite object of a check_suite payload.
+type GitHubCheckSuite struct {
+	// HeadBranch is the branch the suite ran on, e.g. "renovate/foo-1.x".
+	HeadBranch string `json:"head_branch"`
+	// Conclusion is set once the suite completed, e.g. "success".
+	Conclusion string `json:"conclusion"`
+}
+
 func (s *Server) githubWebhook(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	const provider = "github"
@@ -81,6 +97,19 @@ func parseGitHubTrigger(event string, body []byte) (webhookEvent, error) {
 			return webhookEvent{}, err
 		}
 		return pushEvent(payload.Repository.FullName, payload.Ref, payload.Repository.DefaultBranch, payload.Deleted), nil
+	}
+	if event == "check_suite" {
+		var payload GitHubCheckSuiteEvent
+		if err := json.Unmarshal(body, &payload); err != nil {
+			return webhookEvent{}, err
+		}
+		ev := checkSuiteEvent(payload.Repository.FullName, payload.CheckSuite.HeadBranch, payload.CheckSuite.Conclusion)
+		if payload.Action != "completed" {
+			// still a check suite event, so it is ignored as quietly as
+			// the completed ones that do not trigger
+			ev.unsupported = "check suite action is not completed"
+		}
+		return ev, nil
 	}
 
 	var payload GitHubEvent

@@ -13,10 +13,11 @@ import (
 	"renovate-operator/metricStore"
 )
 
-// Every provider endpoint that schedules a project run (pull request, issue
-// and push events) goes through the same path: a provider-specific parser
-// translates the delivery into a webhookEvent, and handleTrigger decides,
-// finds the owning job, checks its trigger events and schedules the project.
+// Every provider endpoint that schedules a project run (pull request, issue,
+// push and check suite events) goes through the same path: a
+// provider-specific parser translates the delivery into a webhookEvent, and
+// handleTrigger decides, finds the owning job, checks its trigger events and
+// schedules the project.
 // Parsers only translate platform payloads; every rule about which deliveries
 // trigger a run lives in webhookEvent.ignoredReason.
 
@@ -40,6 +41,11 @@ type webhookEvent struct {
 	defaultBranch string
 	// deleted is true when the push deleted the ref.
 	deleted bool
+
+	// headBranch is the branch a check suite ran on, e.g. "renovate/foo-1.x".
+	headBranch string
+	// conclusion is the outcome of a completed check suite, e.g. "success".
+	conclusion string
 }
 
 // ignoredReason returns why the delivery does not trigger a run, or "" when
@@ -52,6 +58,8 @@ func (e webhookEvent) ignoredReason() string {
 		return "no repository in payload"
 	case e.event.push != "":
 		return e.pushIgnoredReason()
+	case e.event.checkSuite != "":
+		return e.checkSuiteIgnoredReason()
 	case e.event.pullRequest != "":
 		return e.pullRequestIgnoredReason()
 	default:
@@ -68,6 +76,21 @@ func (e webhookEvent) pushIgnoredReason() string {
 	}
 	if e.defaultBranch == "" || e.ref != "refs/heads/"+e.defaultBranch {
 		return "push is not to the default branch"
+	}
+	return ""
+}
+
+// renovateBranchPrefix is Renovate's default branchPrefix.
+const renovateBranchPrefix = "renovate/"
+
+// checkSuiteIgnoredReason: only a successful check suite on a Renovate branch
+// triggers, so Renovate can automerge the branch whose CI just passed.
+func (e webhookEvent) checkSuiteIgnoredReason() string {
+	if e.conclusion != "success" {
+		return "check suite did not succeed"
+	}
+	if !strings.HasPrefix(e.headBranch, renovateBranchPrefix) {
+		return "check suite is not on a renovate branch"
 	}
 	return ""
 }
@@ -123,6 +146,7 @@ type triggerEvent struct {
 	pullRequest api.PullRequestTriggerEvent
 	issue       api.IssueTriggerEvent
 	push        api.PushTriggerEvent
+	checkSuite  api.CheckSuiteTriggerEvent
 }
 
 func (e triggerEvent) String() string {
@@ -131,6 +155,8 @@ func (e triggerEvent) String() string {
 		return "pullRequest." + string(e.pullRequest)
 	case e.push != "":
 		return "push." + string(e.push)
+	case e.checkSuite != "":
+		return "checkSuite." + string(e.checkSuite)
 	}
 	return "issues." + string(e.issue)
 }
@@ -144,7 +170,8 @@ func (s *Server) triggers(job *api.RenovateJob, ev triggerEvent) bool {
 	allowed := job.Spec.Webhook.TriggerEvents(operatorWide)
 	return (ev.pullRequest != "" && slices.Contains(allowed.PullRequest, ev.pullRequest)) ||
 		(ev.issue != "" && slices.Contains(allowed.Issues, ev.issue)) ||
-		(ev.push != "" && slices.Contains(allowed.Push, ev.push))
+		(ev.push != "" && slices.Contains(allowed.Push, ev.push)) ||
+		(ev.checkSuite != "" && slices.Contains(allowed.CheckSuite, ev.checkSuite))
 }
 
 // serveTrigger reads a delivery whose event is named by eventHeader (""
@@ -183,13 +210,14 @@ func (s *Server) handleTrigger(ctx context.Context, w http.ResponseWriter, r *ht
 		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "failed to decode payload"})
 		return
 	}
-	// Push subscriptions are often broader than the jobs that opted in (e.g.
-	// a GitHub App delivering every repository's pushes), so pushes are
-	// resolved against opted-in jobs only and are not answered as failures.
-	isPush := ev.event.push != ""
+	// Push and check suite subscriptions are often broader than the jobs
+	// that opted in (e.g. a GitHub App delivering every repository's pushes),
+	// so these events are resolved against opted-in jobs only and are not
+	// answered as failures.
+	optIn := ev.event.push != "" || ev.event.checkSuite != ""
 
 	if reason := ev.ignoredReason(); reason != "" {
-		s.ignore(ctx, w, provider, isPush, reason, "event", event, "repository", ev.project)
+		s.ignore(ctx, w, provider, optIn, reason, "event", event, "repository", ev.project)
 		return
 	}
 
@@ -200,16 +228,16 @@ func (s *Server) handleTrigger(ctx context.Context, w http.ResponseWriter, r *ht
 	// candidates: a project path alone does not identify a repository across
 	// platforms.
 	jobs := providerJobs{jobLister: s.manager, provider: provider}
-	if isPush {
+	if optIn {
 		// Filtering after resolution, as for the other events, would drop a
-		// push when a job that does not trigger on it owns the same project
-		// as one that does.
+		// push or check suite when a job that does not trigger on it owns
+		// the same project as one that does.
 		jobs.event = ev.event
 		jobs.triggers = s.triggers
 	}
 	checker := buildAuthCheckerFromRequest(r, body, s.manager)
 	jobId, job, err := FindAndAuthenticateJob(ctx, jobs, namespace, jobName, ev.project, checker)
-	if isPush && errors.Is(err, ErrNoMatchingJob) {
+	if optIn && errors.Is(err, ErrNoMatchingJob) {
 		reason := "no renovate job that triggers on " + ev.event.String() + " owns the repository"
 		s.ignore(ctx, w, provider, true, reason, "repository", ev.project)
 		return
@@ -241,8 +269,9 @@ func (s *Server) handleTrigger(ctx context.Context, w http.ResponseWriter, r *ht
 	s.writeJSON(w, http.StatusAccepted, map[string]string{"message": "renovate job scheduled", "repository": ev.project})
 }
 
-// ignore answers a delivery that does not trigger a run. Ignored pushes are
-// logged verbosely only: every push to any branch reaches the endpoint.
+// ignore answers a delivery that does not trigger a run. Ignored pushes and
+// check suites are logged verbosely only: every push to any branch and every
+// check suite reaches the endpoint.
 func (s *Server) ignore(ctx context.Context, w http.ResponseWriter, provider string, quiet bool, reason string, keysAndValues ...any) {
 	metricStore.IncWebhookRequest(ctx, provider, "ignored")
 	logger := s.logger
@@ -273,6 +302,16 @@ func pushEvent(project, ref, defaultBranch string, deleted bool) webhookEvent {
 		ref:           ref,
 		defaultBranch: defaultBranch,
 		deleted:       deleted,
+	}
+}
+
+// checkSuiteEvent normalizes a completed check suite on headBranch.
+func checkSuiteEvent(project, headBranch, conclusion string) webhookEvent {
+	return webhookEvent{
+		project:    project,
+		event:      triggerEvent{checkSuite: api.CheckSuiteSucceeded},
+		headBranch: headBranch,
+		conclusion: conclusion,
 	}
 }
 
