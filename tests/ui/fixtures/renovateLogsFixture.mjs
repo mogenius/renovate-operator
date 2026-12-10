@@ -156,6 +156,39 @@ export function buildRenovateRunLog({
   return entries;
 }
 
+/** The stack frames of the config-validation error Renovate logs for a missing preset. */
+export const CONFIG_VALIDATION_STACK_FRAMES = [
+  "at fetchPreset (file:///usr/local/renovate/lib/config/presets/index.ts:338:19)",
+  "at processTicksAndRejections (node:internal/process/task_queues:104:5)",
+  "at resolveConfigPresets (file:///usr/local/renovate/lib/config/presets/index.ts:234:31)",
+  "at mergeRenovateConfig (file:///usr/local/renovate/lib/workers/repository/init/merge.ts:244:39)",
+  "at getRepoConfig (file:///usr/local/renovate/lib/workers/repository/init/config.ts:14:12)",
+  "at initRepo (file:///usr/local/renovate/lib/workers/repository/init/index.ts:60:12)",
+  "at renovateRepository (file:///usr/local/renovate/lib/workers/repository/index.ts:57:42)",
+  "at start (file:///usr/local/renovate/lib/workers/global/index.ts:204:7)",
+];
+
+export const CONFIG_VALIDATION_ERROR_MESSAGE = "Repository has invalid config";
+
+/**
+ * The entry Renovate logs when a repository's config extends a preset it cannot
+ * fetch. Its `err.stack` is a single string with one frame per line — the shape
+ * that used to render as one wrapped line full of literal "\n" sequences.
+ */
+export function buildConfigValidationErrorEntry({ repository = "acme/service-1-1" } = {}) {
+  return buildLogEntry({
+    level: LOG_LEVELS.warn,
+    time: FIRST_ENTRY_TIME,
+    msg: CONFIG_VALIDATION_ERROR_MESSAGE,
+    repository,
+    error: {
+      validationError: "Cannot find preset's package (local>acme/renovate-config)",
+      message: "config-validation",
+      stack: ["Error: config-validation", ...CONFIG_VALIDATION_STACK_FRAMES.map((frame) => `    ${frame}`)].join("\n"),
+    },
+  });
+}
+
 /**
  * The stream body getRenovateJobLogs writes: one `data:` frame per entry, then the
  * `done` event that tells the page to close its EventSource.
