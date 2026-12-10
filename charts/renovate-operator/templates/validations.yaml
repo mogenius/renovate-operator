@@ -2,3 +2,6 @@
 {{- if or .Values.valkey.existingSecret .Values.valkey.existingSecretKey }}
 {{- fail "valkey.existingSecret and valkey.existingSecretKey were removed; use externalKeyValueStore.existingSecret.name and externalKeyValueStore.existingSecret.urlKey instead" }}
 {{- end }}
+{{- if and .Values.webhook.enabled .Values.webhook.unifiedWebhookHost (or .Values.webhook.ingress.enabled .Values.webhook.route.enabled .Values.webhook.route.listenerset.enabled) }}
+{{- fail "webhook.unifiedWebhookHost serves webhooks on the UI host (ingress/route) under basePath; disable webhook.ingress, webhook.route and webhook.route.listenerset, or set webhook.unifiedWebhookHost to false" }}
+{{- end }}

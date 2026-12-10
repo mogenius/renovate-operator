@@ -13,7 +13,7 @@ spec:
       port: 8081
       name: http
       targetPort: http
-    {{- if .Values.webhook.enabled }}
+    {{- if and .Values.webhook.enabled (not .Values.webhook.unifiedWebhookHost) }}
     - protocol: TCP
       port: {{ .Values.webhook.port }}
       name: webhook

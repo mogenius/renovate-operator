@@ -142,3 +142,64 @@ tests:
       content:
         name: WEBHOOK_BASE_URL
         value: "https://renovate.example.com"
+
+- it: Appends basePath to the UI route hostname when unifiedWebhookHost is true
+  set:
+    basePath: /renovate
+    webhook.enabled: true
+    webhook.unifiedWebhookHost: true
+    route.enabled: true
+    route.hostnames:
+    - renovate.example.com
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: WEBHOOK_BASE_URL
+        value: "https://renovate.example.com/renovate"
+
+- it: Does not append basePath to the webhook host when unifiedWebhookHost is false
+  set:
+    basePath: /renovate
+    webhook.enabled: true
+    webhook.unifiedWebhookHost: false
+    webhook.ingress.enabled: true
+    webhook.ingress.host: webhook.example.com
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: WEBHOOK_BASE_URL
+        value: "http://webhook.example.com"
+
+- it: Omits the standalone webhook server port when unifiedWebhookHost is true
+  set:
+    webhook.enabled: true
+    webhook.unifiedWebhookHost: true
+  asserts:
+  - notContains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: WEBHOOK_SERVER_PORT
+      any: true
+  - notContains:
+      path: spec.template.spec.containers[0].ports
+      content:
+        name: webhook
+      any: true
+
+- it: Exposes the standalone webhook server port when unifiedWebhookHost is false
+  set:
+    webhook.enabled: true
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: WEBHOOK_SERVER_PORT
+        value: "8082"
+  - contains:
+      path: spec.template.spec.containers[0].ports
+      content:
+        containerPort: 8082
+        name: webhook
+        protocol: TCP
