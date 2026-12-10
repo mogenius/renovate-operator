@@ -11,7 +11,10 @@
 // /api/v1/logs, which is an event stream rather than a JSON document.
 
 import { buildMultiJobDashboard } from "./fixtures/renovateJobsFixture.mjs";
-import { buildRenovateRunLog } from "./fixtures/renovateLogsFixture.mjs";
+import {
+  buildConfigValidationErrorEntry,
+  buildRenovateRunLog,
+} from "./fixtures/renovateLogsFixture.mjs";
 
 const MOCK_VERSION = "dev-mock";
 
@@ -32,10 +35,13 @@ function sendJson(response, body, status = 200) {
 // Mirrors getRenovateJobLogs: one `data:` frame per log line, closed by a `done`
 // event. Written on a timer so the stream behaves like a running job.
 function streamProjectLogs(request, response, project) {
-  const entries = buildRenovateRunLog({
-    repository: project || "acme/unknown-project",
-    fillerEntryCount: MOCK_LOG_FILLER_ENTRIES,
-  });
+  const repository = project || "acme/unknown-project";
+  // The config-validation warning carries a multi-line stack trace, so the way the
+  // page prints one can be checked by hand.
+  const entries = [
+    buildConfigValidationErrorEntry({ repository }),
+    ...buildRenovateRunLog({ repository, fillerEntryCount: MOCK_LOG_FILLER_ENTRIES }),
+  ];
 
   response.writeHead(200, {
     "Content-Type": "text/event-stream",
