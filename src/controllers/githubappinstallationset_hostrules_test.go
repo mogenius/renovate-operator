@@ -402,3 +402,20 @@ func TestHostRulesPartialMintFailureSharesTheOthersAndRetriesOnlyTheFailed(t *te
 		t.Errorf("expected Ready=True after the retry, got %#v", cond)
 	}
 }
+
+func TestHostRulesGiveEachInstallationAConfigWithoutItsOwnRule(t *testing.T) {
+	set := hostRulesSet("club", nil)
+	c := installationSetClient(t, set, appCredentialsSecret(true))
+	lister := &fakeInstallationLister{installations: []github.AppInstallation{
+		{ID: 1, Account: "org-a", AccountType: api.GitHubAccountTypeOrganization},
+		{ID: 2, Account: "presets", AccountType: api.GitHubAccountTypeOrganization},
+	}}
+
+	reconcileSet(t, hostRulesReconciler(c, lister, &fakeTokenMinter{lifetime: time.Hour}), "club")
+
+	secret := getSecret(t, c, github.GetNameForGithubAppHostRulesSecret("club"))
+	tokens := github.HostRulesConfigTokens("https://api.github.com", secret.Data[github.InstallationHostRulesConfigKey("1")], []string{"org-a", "presets"})
+	if _, own := tokens["org-a"]; own || tokens["presets"] == "" {
+		t.Fatalf("expected the config of org-a to share only the presets token, got %v", tokens)
+	}
+}

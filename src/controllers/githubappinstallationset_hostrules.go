@@ -40,7 +40,7 @@ const hostRulesLifetimeWithoutTokens = time.Hour
 // listing of this reconcile, nil without a sync; the installations are then
 // listed only when the tokens need renewing. Installations that fail to mint
 // are left out and reported.
-func (r *GitHubAppInstallationSetReconciler) ensureHostRules(ctx context.Context, set *api.GitHubAppInstallationSet, creds *appCredentials, listed []github.AppInstallation) error {
+func (r *GitHubAppInstallationSetReconciler) ensureHostRules(ctx context.Context, set *api.GitHubAppInstallationSet, creds *appCredentials, listed []github.AppInstallation, installations []api.GitHubAppInstallationStatus) error {
 	if !set.Spec.HostRules.IsEnabled() {
 		return r.emptyHostRulesSecret(ctx, set)
 	}
@@ -57,7 +57,13 @@ func (r *GitHubAppInstallationSetReconciler) ensureHostRules(ctx context.Context
 		return fmt.Errorf("hostRules secret %s exists and is not owned by this GitHubAppInstallationSet", name)
 	}
 	if existing == nil {
-		if err := r.writeHostRulesSecret(ctx, set, []byte(github.EmptyHostRulesConfig), nil); err != nil {
+		if err := r.writeHostRulesSecret(ctx, set, []byte(github.EmptyHostRulesConfig), nil, installations); err != nil {
+			return err
+		}
+	} else if !installationConfigsPresent(existing, installations) {
+		// A RenovateJob mounts the config of its installation; Renovate exits
+		// when the file is missing.
+		if err := r.writeHostRulesSecret(ctx, set, existing.Data[github.HostRulesConfigFileKey], nil, installations); err != nil {
 			return err
 		}
 	}
@@ -132,16 +138,26 @@ func (r *GitHubAppInstallationSetReconciler) ensureHostRules(ctx context.Context
 		api.SharedInstallationsAnnotationKey:   selection,
 		api.UnsharedInstallationsAnnotationKey: sharedInstallationsValue(unshared),
 	}
-	if err := r.writeHostRulesSecret(ctx, set, config, annotations); err != nil {
+	if err := r.writeHostRulesSecret(ctx, set, config, annotations, installations); err != nil {
 		return err
 	}
 	log.FromContext(ctx).Info("minted shared hostRules tokens", "secret", name, "installations", len(tokens), "minted", minted, "unshared", len(unshared), "expiresAt", expiresAt)
 	return errors.Join(mintErrs...)
 }
 
-// writeHostRulesSecret creates or updates the set's hostRules Secret. An empty
+// writeHostRulesSecret creates or updates the set's hostRules Secret: config,
+// and per installation config without the installation's own rule. An empty
 // annotation value removes the annotation.
-func (r *GitHubAppInstallationSetReconciler) writeHostRulesSecret(ctx context.Context, set *api.GitHubAppInstallationSet, config []byte, annotations map[string]string) error {
+func (r *GitHubAppInstallationSetReconciler) writeHostRulesSecret(ctx context.Context, set *api.GitHubAppInstallationSet, config []byte, annotations map[string]string, installations []api.GitHubAppInstallationStatus) error {
+	_, endpoint := utils.GetPlatformAndEndpoint(set.Spec.RenovateProvider())
+	data := map[string][]byte{github.HostRulesConfigFileKey: config}
+	for _, inst := range installations {
+		own, err := github.HostRulesConfigWithout(endpoint, config, inst.Account)
+		if err != nil {
+			return fmt.Errorf("building hostRules config of installation %d: %w", inst.ID, err)
+		}
+		data[github.InstallationHostRulesConfigKey(strconv.FormatInt(inst.ID, 10))] = own
+	}
 	secret := &corev1.Secret{}
 	secret.Name = github.GetNameForGithubAppHostRulesSecret(set.Name)
 	secret.Namespace = set.Namespace
@@ -162,7 +178,7 @@ func (r *GitHubAppInstallationSetReconciler) writeHostRulesSecret(ctx context.Co
 				secret.Annotations[key] = value
 			}
 		}
-		secret.Data = map[string][]byte{github.HostRulesConfigFileKey: config}
+		secret.Data = data
 		return controllerutil.SetControllerReference(set, secret, r.K8sClient.Scheme())
 	})
 	if err != nil {
@@ -193,7 +209,11 @@ func (r *GitHubAppInstallationSetReconciler) emptyHostRulesSecret(ctx context.Co
 	delete(secret.Annotations, api.TokenExpiresAtAnnotationKey)
 	delete(secret.Annotations, api.SharedInstallationsAnnotationKey)
 	delete(secret.Annotations, api.UnsharedInstallationsAnnotationKey)
-	secret.Data = map[string][]byte{github.HostRulesConfigFileKey: []byte(github.EmptyHostRulesConfig)}
+	// Every key stays, so pods mounting an installation's config still start.
+	for key := range secret.Data {
+		secret.Data[key] = []byte(github.EmptyHostRulesConfig)
+	}
+	secret.Data[github.HostRulesConfigFileKey] = []byte(github.EmptyHostRulesConfig)
 	if err := r.K8sClient.Update(ctx, secret); err != nil {
 		return fmt.Errorf("revoking hostRules secret %s: %w", key.Name, err)
 	}
@@ -201,9 +221,28 @@ func (r *GitHubAppInstallationSetReconciler) emptyHostRulesSecret(ctx context.Co
 	return nil
 }
 
-// hostRulesEmpty reports whether the Secret holds only the empty config.
+// hostRulesEmpty reports whether every config in the Secret is empty.
 func hostRulesEmpty(secret *corev1.Secret) bool {
-	return len(secret.Data) == 1 && string(secret.Data[github.HostRulesConfigFileKey]) == github.EmptyHostRulesConfig
+	if _, ok := secret.Data[github.HostRulesConfigFileKey]; !ok {
+		return false
+	}
+	for _, config := range secret.Data {
+		if string(config) != github.EmptyHostRulesConfig {
+			return false
+		}
+	}
+	return true
+}
+
+// installationConfigsPresent reports whether the Secret holds the config of
+// every installation.
+func installationConfigsPresent(secret *corev1.Secret, installations []api.GitHubAppInstallationStatus) bool {
+	for _, inst := range installations {
+		if _, ok := secret.Data[github.InstallationHostRulesConfigKey(strconv.FormatInt(inst.ID, 10))]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // hostRulesFresh reports whether the Secret holds a config whose earliest

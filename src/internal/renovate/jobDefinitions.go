@@ -711,7 +711,7 @@ func getVolumeAndMounts(job *api.RenovateJob) ([]v1.Volume, []v1.VolumeMount) {
 				// blocking the pod in ContainerCreating.
 				Secret: &v1.SecretVolumeSource{
 					SecretName: name,
-					Items:      []v1.KeyToPath{{Key: github.HostRulesConfigFileKey, Path: github.HostRulesConfigFileKey}},
+					Items:      []v1.KeyToPath{{Key: hostRulesConfigKey(job), Path: github.HostRulesConfigFileKey}},
 					Optional:   new(true),
 				},
 			},
@@ -740,6 +740,16 @@ func hostRulesSecretName(job *api.RenovateJob) string {
 		return ""
 	}
 	return job.Spec.GithubAppReference.HostRulesSecretName
+}
+
+// hostRulesConfigKey selects the config of the job's own installation, which
+// leaves out the installation's read-only shared token, so the job's full token
+// applies to its own repositories. Jobs without an installation get every rule.
+func hostRulesConfigKey(job *api.RenovateJob) string {
+	if id := job.Labels[api.LabelInstallationID]; id != "" {
+		return github.InstallationHostRulesConfigKey(id)
+	}
+	return github.HostRulesConfigFileKey
 }
 
 func getScratchVolumePath(scratch *api.RenovateJobScratchVolume) string {
