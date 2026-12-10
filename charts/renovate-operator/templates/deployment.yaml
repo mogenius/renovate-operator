@@ -113,8 +113,10 @@ spec:
               {{- end }}
             {{- end }}
             {{- if .Values.webhook.enabled }}
+            {{- if not .Values.webhook.unifiedWebhookHost }}
             - name: WEBHOOK_SERVER_PORT
               value: {{ .Values.webhook.port | quote }}
+            {{- end }}
             - name: WEBHOOK_SERVER_ENABLED
               value: "true"
             - name: WEBHOOK_SERVER_UNIFIED_HOST
@@ -400,7 +402,7 @@ spec:
             - containerPort: {{ .Values.probes.port }}
               name: probes
               protocol: TCP
-            {{- if .Values.webhook.enabled }}
+            {{- if and .Values.webhook.enabled (not .Values.webhook.unifiedWebhookHost) }}
             - containerPort: {{ .Values.webhook.port }}
               name: webhook
               protocol: TCP

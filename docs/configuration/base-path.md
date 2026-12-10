@@ -30,6 +30,11 @@ When `basePath` is set, the chart wires it into several places:
   operator.
 - The auto-detected OAuth / OIDC redirect URLs, which get the sub-path appended
   (e.g. `https://example.com/renovate/auth/callback`).
+- With `webhook.unifiedWebhookHost: true`, the webhook endpoints and the
+  auto-detected `WEBHOOK_BASE_URL` (e.g.
+  `https://example.com/renovate/webhook/v1/github`). A standalone webhook
+  server (the default) is not affected by the sub-path. See
+  [Serving webhooks on the UI host](../webhooks/webhook.md#serving-webhooks-on-the-ui-host).
 
 The frontend reads the injected base path (`<base href>` and
 `window.__BASE_PATH__`) and builds all runtime URLs relative to it, so no

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	"github.com/gorilla/mux"
 	corev1 "k8s.io/api/core/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -963,7 +964,9 @@ func main() {
 		if config.GetValue("WEBHOOK_SERVER_UNIFIED_HOST") == "false" {
 			webhookServer.Run()
 		} else {
-			webhook.RegisterWebhookRoutes(uiServer.Router, webhookServer)
+			uiServer.RegisterRoutes(func(router *mux.Router) {
+				webhook.RegisterWebhookRoutes(router, webhookServer)
+			})
 		}
 	}
 	uiServer.Run()

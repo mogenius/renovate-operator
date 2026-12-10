@@ -20,6 +20,27 @@ webhook:
 
 Make sure the ingress host resolves and (ideally) serves TLS.
 
+### Serving webhooks on the UI host
+
+Instead of a separate webhook host, set `webhook.unifiedWebhookHost: true` to serve the webhook
+endpoints from the UI server, reachable through the UI `ingress`/`route`:
+
+```yaml
+basePath: /renovate   # optional
+
+webhook:
+  enabled: true
+  unifiedWebhookHost: true
+```
+
+The endpoints are then at `https://<ui-host><basePath>/webhook/v1/<provider>`
+(e.g. `https://example.com/renovate/webhook/v1/github`). They are also still answered at
+`/webhook/v1/<provider>` without the base path, for setups that route that path themselves.
+In this mode no standalone webhook server runs, so `webhook.port`, `webhook.ingress` and
+`webhook.route` are unused; the chart rejects enabling `webhook.ingress` or `webhook.route`
+together with `unifiedWebhookHost`. The auto-derived `WEBHOOK_BASE_URL` includes the base path;
+a `webhook.baseUrl` override must include it too.
+
 ## Enable the webhook on a RenovateJob
 
 Add the `webhook` section to the `RenovateJob` spec to enable webhook-triggered runs for that job.
