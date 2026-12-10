@@ -37,6 +37,16 @@ type Server struct {
 	// It resets when the last RenovateJob is deleted (starting over).
 	setupComplete atomic.Bool
 	Router        *mux.Router
+	// extraRoutes are registered by other components (e.g. the webhook server
+	// in unified-host mode) and mounted under the base path in Run.
+	extraRoutes []func(*mux.Router)
+}
+
+// RegisterRoutes adds routes from another component to this server. They are
+// mounted under the configured base path when Run is called, next to the UI
+// and API routes, so they are reachable through the same ingress/route.
+func (s *Server) RegisterRoutes(register func(router *mux.Router)) {
+	s.extraRoutes = append(s.extraRoutes, register)
 }
 
 func NewServer(manager crdmanager.RenovateJobManager, discovery renovate.DiscoveryAgent, scheduler scheduler.Scheduler, logger logr.Logger, health health.HealthCheck, version string, auth AuthProvider, accessDefaults AccessDefaults, setup SetupEnvironment) *Server {
@@ -114,6 +124,14 @@ func (s *Server) Run() {
 	s.registerAuthRoutes(base)
 	s.registerApiV1Routes(base)
 	s.registerHealthRoutes(base)
+	for _, register := range s.extraRoutes {
+		register(base)
+		// Also keep them reachable at the root path, where they lived before
+		// they were mounted under the base path, so existing setups keep working.
+		if basePath != "" {
+			register(s.Router)
+		}
+	}
 	s.registerUiRoutes(base)
 
 	var handler http.Handler = s.Router

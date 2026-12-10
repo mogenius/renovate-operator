@@ -1,5 +1,25 @@
 # Changelog
 
+## [7.2.0](https://github.com/mogenius/renovate-operator/compare/7.1.0...7.2.0) (2026-12-10)
+
+
+### Features
+
+* **webhook:** trigger runs on default-branch pushes for all providers ([df2c81e](https://github.com/mogenius/renovate-operator/commit/df2c81e57b6d8ad142f2b9b6821b1e08c82aa157))
+* **webhook:** trigger runs on GitHub pushes to the default branch ([d5156c6](https://github.com/mogenius/renovate-operator/commit/d5156c6c94e6943d7f6c00d26adad0f267eab5da)), closes [#857](https://github.com/mogenius/renovate-operator/issues/857)
+
+
+### Bug Fixes
+
+* **deps:** update golang docker tag to v1.27.5 ([7d285d3](https://github.com/mogenius/renovate-operator/commit/7d285d3f1fbcac543c1ac8280a715d8521420c17))
+* **deps:** update helm release valkey to v1.1.1 ([ecbaa0a](https://github.com/mogenius/renovate-operator/commit/ecbaa0ad4d11d0328bf9c733a6ba3772cd6e5466))
+* **deps:** update kubernetes monorepo to v0.37.4 ([f4e0ec7](https://github.com/mogenius/renovate-operator/commit/f4e0ec78abc3bf59c2e635f480435d71bd3f03ec))
+* **deps:** update node.js to v26.15.0 ([79e5d94](https://github.com/mogenius/renovate-operator/commit/79e5d94101ecbce21b2da4d99a8ff57357e94e0b))
+* **deps:** update registry.k8s.io/kubectl docker tag to v1.37.4 ([b85baeb](https://github.com/mogenius/renovate-operator/commit/b85baeb20d10a6865f170a620e9c4c03e838fcae))
+* **webhook:** ignore empty tokens and use constant time comparison ([a2c8230](https://github.com/mogenius/renovate-operator/commit/a2c82302bc2a961a7a2323e05b5a96193582b952))
+* **webhook:** only resolve jobs of the endpoint's provider for every event ([912f946](https://github.com/mogenius/renovate-operator/commit/912f9467d46b82df10259d2773d173dade620b8e))
+* **webhook:** queue a follow-up run for a trigger that arrives mid-run ([f6dd412](https://github.com/mogenius/renovate-operator/commit/f6dd4125b344abe750e34c2efbb2ce32d7ad609f))
+
 ## [7.1.0](https://github.com/mogenius/renovate-operator/compare/7.0.0...7.1.0) (2026-12-07)
 
 

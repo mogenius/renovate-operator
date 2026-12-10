@@ -1,0 +1,32 @@
+chart:
+  appVersion: 0.1.0
+  version: 0.1.0
+suite: Service webhook port
+release:
+  name: renovate-operator-unittest
+  namespace: testing
+templates:
+- templates/service.yaml
+tests:
+- it: Exposes the webhook port when the standalone webhook server runs
+  set:
+    webhook.enabled: true
+  asserts:
+  - contains:
+      path: spec.ports
+      content:
+        protocol: TCP
+        port: 8082
+        name: webhook
+        targetPort: webhook
+
+- it: Omits the webhook port when unifiedWebhookHost is true
+  set:
+    webhook.enabled: true
+    webhook.unifiedWebhookHost: true
+  asserts:
+  - notContains:
+      path: spec.ports
+      content:
+        name: webhook
+      any: true

@@ -28,3 +28,29 @@ tests:
   asserts:
   - failedTemplate:
       errorMessage: valkey.existingSecret and valkey.existingSecretKey were removed; use externalKeyValueStore.existingSecret.name and externalKeyValueStore.existingSecret.urlKey instead
+
+- it: Fails when unifiedWebhookHost is combined with a webhook-specific ingress
+  set:
+    webhook.enabled: true
+    webhook.unifiedWebhookHost: true
+    webhook.ingress.enabled: true
+  asserts:
+  - failedTemplate:
+      errorMessage: webhook.unifiedWebhookHost serves webhooks on the UI host (ingress/route) under basePath; disable webhook.ingress, webhook.route and webhook.route.listenerset, or set webhook.unifiedWebhookHost to false
+
+- it: Fails when unifiedWebhookHost is combined with a webhook-specific route
+  set:
+    webhook.enabled: true
+    webhook.unifiedWebhookHost: true
+    webhook.route.enabled: true
+  asserts:
+  - failedTemplate:
+      errorMessage: webhook.unifiedWebhookHost serves webhooks on the UI host (ingress/route) under basePath; disable webhook.ingress, webhook.route and webhook.route.listenerset, or set webhook.unifiedWebhookHost to false
+
+- it: Allows unifiedWebhookHost without webhook-specific exposure
+  set:
+    webhook.enabled: true
+    webhook.unifiedWebhookHost: true
+  asserts:
+  - hasDocuments:
+      count: 0

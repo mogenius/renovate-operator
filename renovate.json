@@ -33,6 +33,14 @@
       "separateMinorPatch": false
     },
     {
+      "description": "The aws-sdk-go-v2 root module and its submodules (config, credentials, service/*, ...) are released together and depend on each other's versions, so bump them in a single PR.",
+      "matchManagers": ["gomod"],
+      "matchPackageNames": ["github.com/aws/aws-sdk-go-v2", "github.com/aws/aws-sdk-go-v2/**"],
+      "groupName": "aws-sdk-go-v2",
+      "separateMajorMinor": false,
+      "separateMinorPatch": false
+    },
+    {
       "matchPackageNames": ["registry.k8s.io/kubectl", "valkey"],
       "semanticCommitType": "fix"
     },

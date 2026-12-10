@@ -412,3 +412,33 @@ func TestSessionDuration_DefaultAndConfigured(t *testing.T) {
 		})
 	}
 }
+
+func TestAuthMiddleware_UnifiedWebhooksUnderBasePathArePublic(t *testing.T) {
+	t.Setenv("BASE_PATH", "/renovate")
+	t.Setenv("WEBHOOK_SERVER_UNIFIED_HOST", "true")
+	if err := config.InitializeConfigModule([]config.ConfigItemDescription{
+		{Key: "BASE_PATH", Optional: true},
+		{Key: "WEBHOOK_SERVER_UNIFIED_HOST", Optional: true, Default: "false"},
+	}); err != nil {
+		t.Fatalf("failed to initialize config module: %v", err)
+	}
+	t.Cleanup(func() { setBasePath(t, "") })
+
+	base, err := newBaseAuth(testEncryptionKey(t), logr.Discard(), NewMemorySessionStore())
+	if err != nil {
+		t.Fatalf("Failed to create baseAuth: %v", err)
+	}
+
+	for _, path := range []string{"/renovate/webhook/v1/github", "/webhook/v1/github"} {
+		reached := false
+		middleware := base.authMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			reached = true
+			w.WriteHeader(http.StatusOK)
+		}))
+		w := httptest.NewRecorder()
+		middleware.ServeHTTP(w, httptest.NewRequest(http.MethodPost, path, nil))
+		if !reached || w.Code != http.StatusOK {
+			t.Errorf("POST %s: reached = %v, status = %d; want handler reached with 200", path, reached, w.Code)
+		}
+	}
+}

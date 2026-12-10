@@ -83,3 +83,49 @@ func TestIsStandardWebhookTimestampFresh(t *testing.T) {
 		})
 	}
 }
+
+// TestParseWebhookTokensDropsEmpty guards against a misconfigured secret ("", ",", "tok,", "a,,b")
+// yielding an empty token, which would be an empty HMAC key anyone can sign with.
+func TestParseWebhookTokensDropsEmpty(t *testing.T) {
+	tests := []struct {
+		raw  string
+		want []string
+	}{
+		{"", nil},
+		{",", nil},
+		{",,", nil},
+		{"first", []string{"first"}},
+		{"first,", []string{"first"}},
+		{",first", []string{"first"}},
+		{"first,,second", []string{"first", "second"}},
+		{"first,second", []string{"first", "second"}},
+	}
+	for _, tt := range tests {
+		got := parseWebhookTokens(tt.raw)
+		if len(got) != len(tt.want) {
+			t.Errorf("parseWebhookTokens(%q) = %q, want %q", tt.raw, got, tt.want)
+			continue
+		}
+		for i := range got {
+			if got[i] != tt.want[i] {
+				t.Errorf("parseWebhookTokens(%q) = %q, want %q", tt.raw, got, tt.want)
+				break
+			}
+		}
+	}
+}
+
+func TestWebhookTokenMatches(t *testing.T) {
+	if webhookTokenMatches([]string{"a", ""}, "") {
+		t.Error("empty token must never match, even against an empty configured token")
+	}
+	if webhookTokenMatches(nil, "") {
+		t.Error("empty token must not match with no configured tokens")
+	}
+	if !webhookTokenMatches([]string{"a", "b"}, "b") {
+		t.Error("expected configured token to match")
+	}
+	if webhookTokenMatches([]string{"a", "b"}, "c") {
+		t.Error("unexpected match for unknown token")
+	}
+}

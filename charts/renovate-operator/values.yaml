@@ -14,7 +14,7 @@ crd:
   image:
     registry: registry.k8s.io
     repository: kubectl
-    tag: v1.37.3
+    tag: v1.37.4
     pullPolicy: "IfNotPresent"
     # -- imagePullSecrets for the operator pod
     imagePullSecrets: []
@@ -178,7 +178,7 @@ route:
 
 webhook:
   enabled: false
-  # -- if set to true the ui host will be used for webhooks
+  # -- if set to true the webhooks are served by the UI server and reachable through the UI ingress/route at `<basePath>/webhook/v1/<provider>`; webhook.port, webhook.ingress and webhook.route are then unused
   unifiedWebhookHost: false
   port: 8082
   # -- platform events that trigger a Renovate run (WEBHOOK_TRIGGER_ON_EVENT), e.g. `{pullRequest: [edited, merged], issues: [edited]}`. Values: pullRequest edited, merged, closed, reopened; issues edited, closed; push defaultBranch (all but Bitbucket); checkSuite succeeded (GitHub). Unset (null) triggers on every pullRequest and issues event, but not on push or checkSuite; `{}` on none. RenovateJobs can override this with spec.webhook.triggerOnEvent.
