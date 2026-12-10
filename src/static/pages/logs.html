@@ -79,6 +79,74 @@
       );
     }
 
+    function isMultilineString(value) {
+      return typeof value === "string" && value.includes("\n");
+    }
+
+    // Pretty-prints a log entry like JSON.stringify(entry, null, 2), except that a
+    // string spanning several lines — above all an error's stack trace — is printed
+    // as those lines, indented below its key, instead of one long string full of
+    // literal "\n" sequences. Returns segments so the page can keep such a block
+    // from wrapping: a wrapped stack frame is harder to read than a scrolled one.
+    function buildLogEntryDetailSegments(entry) {
+      const segments = [];
+      let pendingText = "";
+      const flushPendingText = () => {
+        if (pendingText) segments.push({ multiline: false, text: pendingText });
+        pendingText = "";
+      };
+
+      const writeChildren = (children, indent, open, close, writeChild) => {
+        if (children.length === 0) {
+          pendingText += open + close;
+          return;
+        }
+        pendingText += open;
+        children.forEach((child, index) => {
+          pendingText += "\n" + indent + "  ";
+          writeChild(child);
+          // A comma after the last line of a stack trace would read as part of it.
+          const value = Array.isArray(child) ? child[1] : child;
+          if (index < children.length - 1 && !isMultilineString(value)) pendingText += ",";
+        });
+        pendingText += "\n" + indent + close;
+      };
+
+      const writeValue = (value, indent) => {
+        if (isMultilineString(value)) {
+          flushPendingText();
+          const blockIndent = indent + "  ";
+          const lines = value.replace(/\r\n/g, "\n").replace(/\n+$/, "").split("\n");
+          segments.push({ multiline: true, text: lines.map(line => "\n" + blockIndent + line).join("") });
+        } else if (Array.isArray(value)) {
+          writeChildren(value, indent, "[", "]", item => writeValue(item, indent + "  "));
+        } else if (value !== null && typeof value === "object") {
+          writeChildren(Object.entries(value), indent, "{", "}", ([key, child]) => {
+            pendingText += JSON.stringify(key) + ":" + (isMultilineString(child) ? "" : " ");
+            writeValue(child, indent + "  ");
+          });
+        } else {
+          pendingText += JSON.stringify(value) ?? "null";
+        }
+      };
+
+      writeValue(entry, "");
+      flushPendingText();
+      return segments;
+    }
+
+    function LogEntryDetail({ entry, searchQuery }) {
+      const segments = useMemo(() => buildLogEntryDetailSegments(entry), [entry]);
+      return (
+        <pre className="mt-1 ml-[4.25rem] text-gray-600 dark:text-slate-400 whitespace-pre-wrap break-words overflow-x-auto text-[0.7rem] leading-relaxed">
+          {segments.map((segment, index) => segment.multiline
+            ? <span key={index} data-testid="log-entry-multiline-value" className="whitespace-pre text-gray-700 dark:text-slate-300">{highlight(segment.text, searchQuery)}</span>
+            : <React.Fragment key={index}>{highlight(segment.text, searchQuery)}</React.Fragment>
+          )}
+        </pre>
+      );
+    }
+
     function LogRow({ entry, searchQuery, focused, innerRef }) {
       const level = entry.level;
       const { label, color } = levelInfo(level);
@@ -133,9 +201,7 @@
             <span className="ml-auto shrink-0 text-gray-400 dark:text-slate-600 select-none">{expanded ? "▲" : "▼"}</span>
           </div>
           {expanded && (
-            <pre className="mt-1 ml-[4.25rem] text-gray-600 dark:text-slate-400 whitespace-pre-wrap break-all text-[0.7rem] leading-relaxed">
-              {highlight(JSON.stringify(entry, null, 2), q)}
-            </pre>
+            <LogEntryDetail entry={entry} searchQuery={q} />
           )}
         </div>
       );
