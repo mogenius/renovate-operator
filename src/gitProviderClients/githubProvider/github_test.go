@@ -101,6 +101,7 @@ func TestPushEventsSubscription(t *testing.T) {
 		_ = json.NewEncoder(w).Encode([]githubHook{
 			{ID: 1, Events: []string{"issues", "pull_request"}, Active: true},
 			{ID: 2, Events: []string{"pull_request", "push", "issues"}, Active: true},
+			{ID: 3, Events: []string{"issues", "check_suite", "pull_request"}, Active: true},
 		})
 	})
 	srv := httptest.NewServer(handler)
@@ -112,8 +113,9 @@ func TestPushEventsSubscription(t *testing.T) {
 		wantEvents []string
 		upToDate   map[string]bool
 	}{
-		{"without push", api.DefaultWebhookTriggerEvents(), []string{"issues", "pull_request"}, map[string]bool{"1": true, "2": false}},
-		{"with push", api.WebhookTriggerEvents{Push: []api.PushTriggerEvent{api.PushDefaultBranch}}, []string{"issues", "pull_request", "push"}, map[string]bool{"1": false, "2": true}},
+		{"without push", api.DefaultWebhookTriggerEvents(), []string{"issues", "pull_request"}, map[string]bool{"1": true, "2": false, "3": false}},
+		{"with push", api.WebhookTriggerEvents{Push: []api.PushTriggerEvent{api.PushDefaultBranch}}, []string{"issues", "pull_request", "push"}, map[string]bool{"1": false, "2": true, "3": false}},
+		{"with checkSuite", api.WebhookTriggerEvents{CheckSuite: []api.CheckSuiteTriggerEvent{api.CheckSuiteSucceeded}}, []string{"issues", "pull_request", "check_suite"}, map[string]bool{"1": false, "2": false, "3": true}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

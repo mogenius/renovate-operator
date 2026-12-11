@@ -200,7 +200,8 @@ versions still accept it but log `env config has been migrated into dependencyDa
 
 ## Choosing which events trigger a run
 
-By default every supported pull request and issue event schedules a run; push events are opt-in.
+By default every supported pull request and issue event schedules a run; push and check suite
+events are opt-in.
 Events are grouped by kind; GitLab merge requests count as `pullRequest`:
 
 | Event                   | Fires when                                                                                       | Platforms                         |
@@ -212,13 +213,15 @@ Events are grouped by kind; GitLab merge requests count as `pullRequest`:
 | `issues: edited`        | a checkbox is ticked in the Dependency Dashboard                                                 | GitHub, GitLab, Gitea, Forgejo    |
 | `issues: closed`        | the Dependency Dashboard is closed with a checkbox ticked                                        | GitHub                            |
 | `push: defaultBranch`   | a commit is pushed to the repository's default branch (opt-in)                                   | GitHub, GitLab, Gitea, Forgejo    |
+| `checkSuite: succeeded` | a check suite completes successfully on a Renovate branch (opt-in)                               | GitHub                            |
 
-`push` is never part of the default, because selecting it also subscribes the webhooks managed by
-[webhook sync](sync.md) to push events. See [Push events](#push-events-opt-in).
+`push` and `checkSuite` are never part of the default, because selecting them also subscribes the
+webhooks managed by [webhook sync](sync.md) to push or check suite events. See
+[Push events](#push-events-opt-in) and [Check suite events](#check-suite-events-opt-in).
 
 To change this for the whole operator, set the Helm value `webhook.triggerOnEvent` (environment
 variable `WEBHOOK_TRIGGER_ON_EVENT`, as JSON). Left unset, every pull request and issue event
-triggers, but no push event; `{}` turns off every platform event:
+triggers, but no push or check suite event; `{}` turns off every platform event:
 
 ```yaml
 webhook:
@@ -288,6 +291,39 @@ Merging a pull request into the default branch also pushes to it. With both `pul
 and `push: defaultBranch` selected, a merge delivers both events; they arrive together and usually
 schedule a single run. When Renovate itself pushes to the default branch (for example with
 `automergeType: branch`), that push triggers another run too.
+
+### Check suite events (opt-in)
+
+Renovate automerges a branch only during a run, once the branch's checks are green, and at most one
+branch per target branch per run. Without a trigger, an update whose CI passes after a run waits for
+the next scheduled run. With `checkSuite: succeeded` selected, a GitHub check suite that completes
+successfully on a Renovate branch schedules a run, so Renovate can automerge the branch right away.
+Supported on GitHub only.
+
+```yaml
+spec:
+  webhook:
+    enabled: true
+    triggerOnEvent:
+      pullRequest: [edited, merged, closed, reopened]
+      issues: [edited, closed]
+      checkSuite: [succeeded]
+```
+
+To enable it for every job that does not set its own list, add `checkSuite: [succeeded]` to the Helm
+value `webhook.triggerOnEvent` instead.
+
+Only `check_suite` deliveries with action `completed` and conclusion `success` whose head branch
+starts with `renovate/`, Renovate's default `branchPrefix`, schedule a run. Other conclusions, other
+branches (including Renovate branches with a custom `branchPrefix`) and `check_run` deliveries are
+ignored. The run itself still checks whether every check on the branch is green, so a suite that
+completes while others are pending costs a run that merges nothing. A project that is already
+scheduled stays scheduled, and a suite that completes mid-run adds a single follow-up run.
+
+When webhook sync is enabled, the operator adds check suite events to the webhooks it manages for a
+job whose trigger events include `checkSuite`, and removes them again when they no longer do. As for
+push events, only jobs whose trigger events include `checkSuite` are candidates, and a check suite no
+such job owns is acknowledged with `200 OK`.
 
 ## Notes and best practices
 
