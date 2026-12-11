@@ -1,5 +1,12 @@
 # Changelog
 
+## [7.2.1](https://github.com/mogenius/renovate-operator/compare/7.2.0...7.2.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **webhook:** serve unified-host webhooks under the base path ([4ace262](https://github.com/mogenius/renovate-operator/commit/4ace2629184cd37f99a51df54c2a4e6c2784f3f6)), closes [#904](https://github.com/mogenius/renovate-operator/issues/904)
+
 ## [7.2.0](https://github.com/mogenius/renovate-operator/compare/7.1.0...7.2.0) (2026-12-10)
 
 
