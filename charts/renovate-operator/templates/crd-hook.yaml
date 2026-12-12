@@ -39,25 +39,30 @@ subjects:
   - kind: ServiceAccount
     name: {{ include "renovate-operator.fullname" . }}-crd-hook
     namespace: {{ .Release.Namespace }}
+{{- /*
+  Every CRD the chart ships, so adding one to crd/ is enough to have it
+  installed. Naming files individually here means a new CRD is silently left
+  uninstalled, and the operator only fails later, at the first API call that
+  needs the missing kind. Mirrors the glob in crds.yaml, which the "template"
+  install mode uses.
+  One ConfigMap is created per CRD (and projected into /crd) so each stays
+  well below Kubernetes' 1 MiB ConfigMap limit.
+*/}}
+{{- $files := .Files }}
+{{- range $path, $_ := .Files.Glob "crd/**" }}
+{{- $shortName := base $path | trimPrefix "renovate-operator.mogenius.com_" | trimSuffix ".yaml" | replace "_" "-" }}
 ---
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ include "renovate-operator.fullname" . }}-crd
-  namespace: {{ .Release.Namespace }}
+  name: {{ include "renovate-operator.fullname" $ }}-crd-{{ $shortName }}
+  namespace: {{ $.Release.Namespace }}
   annotations:
     argocd.argoproj.io/sync-options: ServerSideApply=true
     helm.sh/hook: pre-install,pre-upgrade
     helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
     helm.sh/hook-weight: "-5"
 data:
-  # Every CRD the chart ships, so adding one to crd/ is enough to have it
-  # installed. Naming files individually here means a new CRD is silently left
-  # uninstalled, and the operator only fails later, at the first API call that
-  # needs the missing kind. Mirrors the glob in crds.yaml, which the "template"
-  # install mode uses.
-{{- $files := .Files }}
-{{- range $path, $_ := .Files.Glob "crd/**" }}
   {{ base $path }}: |
 {{ $files.Get $path | indent 4 }}
 {{- end }}
@@ -107,6 +112,11 @@ spec:
               mountPath: /crd
       volumes:
         - name: crd
-          configMap:
-            name: {{ include "renovate-operator.fullname" . }}-crd
+          projected:
+            sources:
+              {{- range $path, $_ := .Files.Glob "crd/**" }}
+              {{- $shortName := base $path | trimPrefix "renovate-operator.mogenius.com_" | trimSuffix ".yaml" | replace "_" "-" }}
+              - configMap:
+                  name: {{ include "renovate-operator.fullname" $ }}-crd-{{ $shortName }}
+              {{- end }}
 {{- end }}

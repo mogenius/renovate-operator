@@ -102,6 +102,7 @@ Common use cases for extra volumes include:
 - **Custom CA certificates** — trust additional certificate authorities
 - **Plugin or preset files** — provide custom Renovate plugins or shared presets
 - **Cache directories** — speed up renovate runs with persistent caching
+- **Volume seeding** — pair an `emptyDir` with [`spec.initContainers`](init-containers.md) to populate `/opt/containerbase` when `readOnlyRootFilesystem: true` is enabled
 
 ## Troubleshooting
 

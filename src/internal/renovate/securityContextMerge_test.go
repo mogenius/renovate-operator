@@ -244,3 +244,63 @@ func expectID(t *testing.T, field string, got, want *int64) {
 		t.Errorf("expected %s %d, got %v", field, *want, got)
 	}
 }
+
+func TestInitContainerSecurityContextMerge(t *testing.T) {
+	t.Run("partial override keeps hardened defaults and does not alias spec", func(t *testing.T) {
+		specInitSC := &v1.SecurityContext{
+			ReadOnlyRootFilesystem: new(true),
+			RunAsUser:              new(int64(1000)),
+		}
+		spec := api.RenovateJobSpec{
+			InitContainers: []v1.Container{
+				{Name: "init", Image: "img", SecurityContext: specInitSC},
+			},
+		}
+
+		inits := getInitContainers(spec, false)
+		if len(inits) != 1 {
+			t.Fatalf("expected 1 initContainer, got %d", len(inits))
+		}
+		got := inits[0].SecurityContext
+		if got == specInitSC {
+			t.Fatal("returned initContainer securityContext aliases the spec")
+		}
+		if got.ReadOnlyRootFilesystem == nil || !*got.ReadOnlyRootFilesystem {
+			t.Error("expected ReadOnlyRootFilesystem=true override to win")
+		}
+		if got.RunAsUser == nil || *got.RunAsUser != 1000 {
+			t.Errorf("expected RunAsUser=1000 override to win, got %v", got.RunAsUser)
+		}
+		if got.Privileged == nil || *got.Privileged {
+			t.Error("privileged=false must survive a partial override")
+		}
+		if got.AllowPrivilegeEscalation == nil || *got.AllowPrivilegeEscalation {
+			t.Error("allowPrivilegeEscalation=false must survive a partial override")
+		}
+		if got.RunAsNonRoot == nil || !*got.RunAsNonRoot {
+			t.Error("runAsNonRoot must survive a partial override")
+		}
+		if got.Capabilities == nil || len(got.Capabilities.Drop) != 1 || got.Capabilities.Drop[0] != "ALL" {
+			t.Errorf("dropped capabilities must survive, got %v", got.Capabilities)
+		}
+		if specInitSC.Privileged != nil {
+			t.Error("spec initContainer securityContext was mutated")
+		}
+	})
+
+	t.Run("respects platform-assigned IDs in OpenShift mode", func(t *testing.T) {
+		spec := api.RenovateJobSpec{
+			InitContainers: []v1.Container{
+				{Name: "init", Image: "img"},
+			},
+		}
+
+		inits := getInitContainers(spec, true)
+		got := inits[0].SecurityContext
+		expectID(t, "initContainer runAsUser", got.RunAsUser, nil)
+		expectID(t, "initContainer runAsGroup", got.RunAsGroup, nil)
+		if got.RunAsNonRoot == nil || !*got.RunAsNonRoot {
+			t.Error("runAsNonRoot must stay on the initContainer")
+		}
+	})
+}

@@ -109,6 +109,7 @@ cat "$BASE_DIR/repos.json" && echo`
 					ServiceAccountName:            getServiceAccountName(job.Spec),
 					ImagePullSecrets:              append(job.Spec.ImagePullSecrets, getDefaultImagePullSecrets()...),
 					TerminationGracePeriodSeconds: new(int64(0)),
+					InitContainers:                getInitContainers(job.Spec, openshiftMode()),
 					Containers: []v1.Container{
 						{
 							Name:            "discovery",
@@ -193,6 +194,7 @@ func newRenovateJob(job *api.RenovateJob, project string, opts ...jobBuildOpt) *
 					ServiceAccountName:            getServiceAccountName(job.Spec),
 					ImagePullSecrets:              append(job.Spec.ImagePullSecrets, getDefaultImagePullSecrets()...),
 					TerminationGracePeriodSeconds: new(int64(0)),
+					InitContainers:                getInitContainers(job.Spec, openshiftMode()),
 					Containers: []v1.Container{
 						{
 							Name:            "renovate",
@@ -449,12 +451,20 @@ func getPodSecurityContext(spec api.RenovateJobSpec, platformAssignsIDs bool) *v
 // getContainerSecurityContext merges the spec over the hardened defaults; see
 // getPodSecurityContext.
 func getContainerSecurityContext(spec api.RenovateJobSpec, platformAssignsIDs bool) *v1.SecurityContext {
+	var override *v1.SecurityContext
+	if spec.SecurityContext != nil {
+		override = spec.SecurityContext.Container
+	}
+	return mergeContainerSecurityContext(override, platformAssignsIDs)
+}
+
+func mergeContainerSecurityContext(override *v1.SecurityContext, platformAssignsIDs bool) *v1.SecurityContext {
 	defaults := hardenedContainerSecurityContext(platformAssignsIDs)
-	if spec.SecurityContext == nil || spec.SecurityContext.Container == nil {
+	if override == nil {
 		return defaults
 	}
 
-	merged := spec.SecurityContext.Container.DeepCopy()
+	merged := override.DeepCopy()
 	if merged.RunAsUser == nil {
 		merged.RunAsUser = defaults.RunAsUser
 	}
@@ -480,6 +490,19 @@ func getContainerSecurityContext(spec api.RenovateJobSpec, platformAssignsIDs bo
 		merged.Capabilities = defaults.Capabilities
 	}
 	return merged
+}
+
+func getInitContainers(spec api.RenovateJobSpec, platformAssignsIDs bool) []v1.Container {
+	if len(spec.InitContainers) == 0 {
+		return nil
+	}
+
+	initContainers := make([]v1.Container, len(spec.InitContainers))
+	for i := range spec.InitContainers {
+		spec.InitContainers[i].DeepCopyInto(&initContainers[i])
+		initContainers[i].SecurityContext = mergeContainerSecurityContext(initContainers[i].SecurityContext, platformAssignsIDs)
+	}
+	return initContainers
 }
 
 func getAutoMountServiceAccountToken(spec api.RenovateJobSpec) *bool {
