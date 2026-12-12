@@ -95,6 +95,34 @@ func HostRulesConfigTokens(githubApi string, config []byte, accounts []string) m
 	return tokens
 }
 
+// InstallationHostRulesConfigKey is the Secret key of the config a RenovateJob
+// of the installation mounts: every shared rule except the installation's own.
+func InstallationHostRulesConfigKey(installationID string) string {
+	return "host-rules-" + installationID + ".json"
+}
+
+// HostRulesConfigWithout returns config without the rule of account. A job's
+// own installation keeps its full token: the shared token is read-only and,
+// matching a longer host, would otherwise replace it for the job's own repos.
+func HostRulesConfigWithout(githubApi string, config []byte, account string) ([]byte, error) {
+	var cfg hostRulesConfig
+	if err := json.Unmarshal(config, &cfg); err != nil {
+		return nil, fmt.Errorf("failed to parse host rules: %w", err)
+	}
+	own := apiMatchHost(strings.TrimRight(githubApi, "/"), account)
+	rules := make([]hostRule, 0, len(cfg.HostRules))
+	for _, rule := range cfg.HostRules {
+		if rule.MatchHost != own {
+			rules = append(rules, rule)
+		}
+	}
+	data, err := json.Marshal(hostRulesConfig{HostRules: rules})
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal host rules: %w", err)
+	}
+	return data, nil
+}
+
 func apiMatchHost(api, login string) string {
 	return api + "/repos/" + login + "/"
 }
