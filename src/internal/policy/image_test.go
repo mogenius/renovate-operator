@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
 	api "renovate-operator/api/v1alpha1"
 )
 
@@ -54,7 +55,7 @@ func TestValidateImage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := Policy{AllowedImages: tc.allowed}
 
-			err := p.validateImage(tc.image)
+			err := p.validateImage(tc.image, "spec.image")
 			if tc.ok && err != nil {
 				t.Fatalf("expected %q to be allowed, got %v", tc.image, err)
 			}
@@ -145,7 +146,7 @@ func TestUnparseableImageIsDenied(t *testing.T) {
 	p := Policy{AllowedImages: []string{"docker.io/renovate/renovate"}}
 
 	for _, image := range []string{"NOT AN IMAGE", "renovate//renovate", "docker.io/RENOVATE/renovate", "renovate/renovate:"} {
-		if err := p.validateImage(image); err == nil {
+		if err := p.validateImage(image, "spec.image"); err == nil {
 			t.Errorf("expected %q to be denied", image)
 		}
 	}
@@ -154,7 +155,7 @@ func TestUnparseableImageIsDenied(t *testing.T) {
 func TestValidateImageErrorNamesTheRepositoryToAdd(t *testing.T) {
 	p := Policy{AllowedImages: chartDefaultAllowedImages}
 
-	err := p.validateImage("attacker/renovate:latest")
+	err := p.validateImage("attacker/renovate:latest", "spec.image")
 	if err == nil {
 		t.Fatal("expected denial")
 	}
@@ -206,7 +207,7 @@ func TestChartDefaultImagesAreAcceptedAndValid(t *testing.T) {
 	p := Policy{AllowedImages: chartDefaultAllowedImages}
 	// The tag used throughout the docs has to work under the shipped defaults.
 	for _, image := range []string{"renovate/renovate:43.104.1", "ghcr.io/renovatebot/renovate:43.104.1"} {
-		if err := p.validateImage(image); err != nil {
+		if err := p.validateImage(image, "spec.image"); err != nil {
 			t.Errorf("documented image %q is rejected under the chart defaults: %v", image, err)
 		}
 	}
@@ -224,4 +225,39 @@ func TestValidateJobSpecCoversImage(t *testing.T) {
 	if got := ReasonFor(err); got != ReasonImageNotAllowed {
 		t.Errorf("expected reason %q, got %q", ReasonImageNotAllowed, got)
 	}
+}
+
+func TestValidateJobSpecCoversInitContainerImages(t *testing.T) {
+	p := Policy{AllowedImages: chartDefaultAllowedImages}
+
+	t.Run("allowed initContainer image passes", func(t *testing.T) {
+		spec := api.RenovateJobSpec{
+			Image: "renovate/renovate:43.104.1",
+			InitContainers: []corev1.Container{
+				{Name: "seed", Image: "ghcr.io/renovatebot/renovate:43.104.1"},
+			},
+		}
+		if err := p.ValidateJobSpec(spec); err != nil {
+			t.Fatalf("expected allowed initContainer image to pass: %v", err)
+		}
+	})
+
+	t.Run("disallowed initContainer image is denied with field path", func(t *testing.T) {
+		spec := api.RenovateJobSpec{
+			Image: "renovate/renovate:43.104.1",
+			InitContainers: []corev1.Container{
+				{Name: "ok", Image: "renovate/renovate:43.104.1"},
+				{Name: "bad", Image: "ghcr.io/attacker/evil:latest"},
+			},
+		}
+		err := p.ValidateJobSpec(spec)
+		if got := ReasonFor(err); got != ReasonImageNotAllowed {
+			t.Fatalf("expected reason %q, got %q (err=%v)", ReasonImageNotAllowed, got, err)
+		}
+		for _, want := range []string{"spec.initContainers[1].image", `"ghcr.io/attacker/evil"`, "policy.allowedImages"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("expected error to mention %q, got: %v", want, err)
+			}
+		}
+	})
 }

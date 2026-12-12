@@ -217,3 +217,77 @@ func TestValidateJobRefusesInconsistentSpecWhenDisabled(t *testing.T) {
 		t.Errorf("expected reason %q, got %v", ReasonInvalidSpec, err)
 	}
 }
+
+func TestValidateJobSpecInitContainerRootUser(t *testing.T) {
+	tests := []struct {
+		name    string
+		policy  Policy
+		spec    api.RenovateJobSpec
+		allowed bool
+	}{
+		{
+			name: "initContainer no securityContext is allowed",
+			spec: api.RenovateJobSpec{
+				InitContainers: []corev1.Container{{Name: "init"}},
+			},
+			allowed: true,
+		},
+		{
+			name: "initContainer with non-root uid is allowed",
+			spec: api.RenovateJobSpec{
+				InitContainers: []corev1.Container{
+					{Name: "init", SecurityContext: &corev1.SecurityContext{RunAsUser: new(int64(12021))}},
+				},
+			},
+			allowed: true,
+		},
+		{
+			name: "initContainer with uid 0 is denied even when top-level securityContext is nil",
+			spec: api.RenovateJobSpec{
+				InitContainers: []corev1.Container{
+					{Name: "init", SecurityContext: &corev1.SecurityContext{RunAsUser: new(int64(0))}},
+				},
+			},
+			allowed: false,
+		},
+		{
+			name: "initContainer with runAsNonRoot false is denied",
+			spec: api.RenovateJobSpec{
+				InitContainers: []corev1.Container{
+					{Name: "init", SecurityContext: &corev1.SecurityContext{RunAsNonRoot: new(false)}},
+				},
+			},
+			allowed: false,
+		},
+		{
+			name:   "initContainer uid 0 permitted when allowRootUser is true",
+			policy: Policy{AllowRootUser: true},
+			spec: api.RenovateJobSpec{
+				InitContainers: []corev1.Container{
+					{Name: "init", SecurityContext: &corev1.SecurityContext{RunAsUser: new(int64(0)), RunAsNonRoot: new(false)}},
+				},
+			},
+			allowed: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.policy.ValidateJobSpec(tc.spec)
+			if tc.allowed && err != nil {
+				t.Fatalf("expected spec to be allowed, got %v", err)
+			}
+			if !tc.allowed {
+				if err == nil {
+					t.Fatal("expected spec to be refused")
+				}
+				if got := ReasonFor(err); got != ReasonRootUserNotAllowed {
+					t.Errorf("expected reason %q, got %q", ReasonRootUserNotAllowed, got)
+				}
+				if !strings.Contains(err.Error(), "spec.initContainers[0].securityContext") {
+					t.Errorf("expected error to name initContainer field, got %v", err)
+				}
+			}
+		})
+	}
+}

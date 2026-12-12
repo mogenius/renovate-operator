@@ -16,6 +16,7 @@ func TestMergeTemplateSpec_InheritsUnsetFields(t *testing.T) {
 		Provider:        &RenovateProvider{Name: "github"},
 		SecretRef:       "shared-secret",
 		ExtraEnv:        []corev1.EnvVar{{Name: "LOG_LEVEL", Value: "debug"}},
+		InitContainers:  []corev1.Container{{Name: "seed-containerbase", Image: "renovate/renovate:latest"}},
 		SkipForks:       ptr(true),
 		ImagePullPolicy: corev1.PullAlways,
 	}
@@ -50,21 +51,26 @@ func TestMergeTemplateSpec_InheritsUnsetFields(t *testing.T) {
 	if len(got.ExtraEnv) != 1 || got.ExtraEnv[0].Name != "LOG_LEVEL" {
 		t.Errorf("extraEnv: expected inherited value, got %v", got.ExtraEnv)
 	}
+	if len(got.InitContainers) != 1 || got.InitContainers[0].Name != "seed-containerbase" {
+		t.Errorf("initContainers: expected inherited value, got %v", got.InitContainers)
+	}
 }
 
 func TestMergeTemplateSpec_OverlayReplacesPerField(t *testing.T) {
 	base := RenovateJobSpec{
-		Schedule:    "0 */6 * * *",
-		Image:       "renovate/renovate:37",
-		Parallelism: 4,
-		ExtraEnv:    []corev1.EnvVar{{Name: "FROM_TEMPLATE", Value: "1"}},
-		SkipForks:   ptr(true),
+		Schedule:       "0 */6 * * *",
+		Image:          "renovate/renovate:37",
+		Parallelism:    4,
+		ExtraEnv:       []corev1.EnvVar{{Name: "FROM_TEMPLATE", Value: "1"}},
+		InitContainers: []corev1.Container{{Name: "from-template", Image: "alpine:3.20"}},
+		SkipForks:      ptr(true),
 	}
 	overlay := RenovateJobSpec{
 		Schedule:        "*/5 * * * *",
 		Image:           "renovate/renovate:38",
 		Parallelism:     1,
 		ExtraEnv:        []corev1.EnvVar{{Name: "FROM_JOB", Value: "1"}},
+		InitContainers:  []corev1.Container{{Name: "from-job", Image: "busybox:1.36"}},
 		SkipForks:       ptr(false),
 		ImagePullPolicy: corev1.PullNever,
 	}
@@ -88,6 +94,9 @@ func TestMergeTemplateSpec_OverlayReplacesPerField(t *testing.T) {
 	if len(got.ExtraEnv) != 1 || got.ExtraEnv[0].Name != "FROM_JOB" {
 		t.Errorf("extraEnv: expected the job's list to replace the template's, got %v", got.ExtraEnv)
 	}
+	if len(got.InitContainers) != 1 || got.InitContainers[0].Name != "from-job" {
+		t.Errorf("initContainers: expected the job's list to replace the template's, got %v", got.InitContainers)
+	}
 	// The whole reason skipForks is a pointer: an explicit false must override an inherited true.
 	if got.SkipForks == nil || *got.SkipForks {
 		t.Errorf("skipForks: expected explicit false to override inherited true, got %v", got.SkipForks)
@@ -95,18 +104,36 @@ func TestMergeTemplateSpec_OverlayReplacesPerField(t *testing.T) {
 }
 
 func TestMergeTemplateSpec_DoesNotMutateInputs(t *testing.T) {
-	base := RenovateJobSpec{ExtraEnv: []corev1.EnvVar{{Name: "A"}}}
+	base := RenovateJobSpec{
+		ExtraEnv: []corev1.EnvVar{{Name: "A"}},
+		InitContainers: []corev1.Container{
+			{
+				Name:         "from-template",
+				VolumeMounts: []corev1.VolumeMount{{Name: "v", MountPath: "/mnt/template"}},
+			},
+		},
+	}
 	overlay := RenovateJobSpec{DiscoveryFilters: []string{"x"}}
 
 	got := MergeTemplateSpec(base, overlay)
+
+	if len(got.InitContainers) != 1 || len(got.InitContainers[0].VolumeMounts) != 1 {
+		t.Fatalf("expected merged initContainer with 1 volumeMount, got %+v", got.InitContainers)
+	}
+
 	got.ExtraEnv[0].Name = "MUTATED"
 	got.DiscoveryFilters[0] = "mutated"
+	got.InitContainers[0].Name = "mutated"
+	got.InitContainers[0].VolumeMounts[0].MountPath = "/mutated"
 
 	if base.ExtraEnv[0].Name != "A" {
 		t.Error("merge aliased the template's ExtraEnv slice")
 	}
 	if overlay.DiscoveryFilters[0] != "x" {
 		t.Error("merge aliased the job's DiscoveryFilters slice")
+	}
+	if base.InitContainers[0].Name != "from-template" || base.InitContainers[0].VolumeMounts[0].MountPath != "/mnt/template" {
+		t.Error("merge aliased the template's InitContainers slice")
 	}
 }
 

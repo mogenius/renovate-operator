@@ -175,35 +175,50 @@ func (p Policy) ValidateJobSpec(spec api.RenovateJobSpec) error {
 			"spec.serviceAccount.name: %q is not allowed; add it to policy.allowedServiceAccounts (allowed: %s)", name, strings.Join(p.AllowedServiceAccounts, ", "))
 	}
 
-	if err := p.validateImage(spec.Image); err != nil {
+	if err := p.validateImage(spec.Image, "spec.image"); err != nil {
 		return err
 	}
-
-	if p.AllowRootUser || spec.SecurityContext == nil {
-		return nil
-	}
-
-	if pod := spec.SecurityContext.Pod; pod != nil {
-		if err := checkNonRoot("spec.securityContext.pod", pod.RunAsUser, pod.RunAsNonRoot); err != nil {
+	for i, ic := range spec.InitContainers {
+		if err := p.validateImage(ic.Image, fmt.Sprintf("spec.initContainers[%d].image", i)); err != nil {
 			return err
 		}
 	}
-	if container := spec.SecurityContext.Container; container != nil {
-		if err := checkNonRoot("spec.securityContext.container", container.RunAsUser, container.RunAsNonRoot); err != nil {
-			return err
+
+	if p.AllowRootUser {
+		return nil
+	}
+
+	if spec.SecurityContext != nil {
+		if pod := spec.SecurityContext.Pod; pod != nil {
+			if err := checkNonRoot("spec.securityContext.pod", pod.RunAsUser, pod.RunAsNonRoot); err != nil {
+				return err
+			}
+		}
+		if container := spec.SecurityContext.Container; container != nil {
+			if err := checkNonRoot("spec.securityContext.container", container.RunAsUser, container.RunAsNonRoot); err != nil {
+				return err
+			}
+		}
+	}
+
+	for i, ic := range spec.InitContainers {
+		if ic.SecurityContext != nil {
+			if err := checkNonRoot(fmt.Sprintf("spec.initContainers[%d].securityContext", i), ic.SecurityContext.RunAsUser, ic.SecurityContext.RunAsNonRoot); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
 }
 
-func (p Policy) validateImage(image string) error {
+func (p Policy) validateImage(image, field string) error {
 	if image == "" {
 		return nil
 	}
 
 	ref, err := parseImageRef(image)
 	if err != nil {
-		return violationf(ReasonImageNotAllowed, "spec.image: %q is not a valid image reference: %s", image, err)
+		return violationf(ReasonImageNotAllowed, "%s: %q is not a valid image reference: %s", field, image, err)
 	}
 
 	if slices.Contains(p.AllowedImages, ref.Repository) {
@@ -212,10 +227,10 @@ func (p Policy) validateImage(image string) error {
 
 	if len(p.AllowedImages) == 0 {
 		return violationf(ReasonImageNotAllowed,
-			"spec.image: %q is not allowed because no images are configured; set policy.allowedImages", image)
+			"%s: %q is not allowed because no images are configured; set policy.allowedImages", field, image)
 	}
 	return violationf(ReasonImageNotAllowed,
-		"spec.image: repository %q is not allowed; add it verbatim to policy.allowedImages (allowed: %s)", ref.Repository, strings.Join(p.AllowedImages, ", "))
+		"%s: repository %q is not allowed; add it verbatim to policy.allowedImages (allowed: %s)", field, ref.Repository, strings.Join(p.AllowedImages, ", "))
 }
 
 // imageRef is an image reference split into the parts this package compares on.

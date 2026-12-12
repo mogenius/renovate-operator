@@ -25,8 +25,8 @@ including a compromised CI token that commits to a GitOps repository.
 | 2 | **Persistent event and token exfiltration** | `spec.webhook.baseUrl` | written onto **your repositories'** webhooks as the delivery URL. The platform then posts every repository event there, and on GitLab, Gitea and Forgejo the webhook auth token too, in cleartext. It keeps working after the RenovateJob is fixed or deleted |
 | 3 | **Arbitrary secret read** | `spec.webhook.sync.secretRef`, `spec.webhook.authentication.secretRef`, `spec.githubAppReference` | these name a secret **and a key**, and the operator reads them with its own credentials, so any value in the namespace, not just the ones the writer could read. Combine with 1 and it leaves the cluster |
 | 4 | **ServiceAccount impersonation** | `spec.serviceAccount.name` | runs the Renovate pod as any ServiceAccount in the namespace. In the operator's own namespace that includes the operator's, which can read secrets cluster-wide |
-| 5 | **Node escape** | `spec.extraVolumes[*].hostPath`, `securityContext.privileged`, `allowPrivilegeEscalation` | the node filesystem, and with it kubelet credentials and every secret on that node |
-| 6 | **Arbitrary code execution** | `spec.image`, `spec.extraEnv`, `spec.renovateConfig` | any image. Note that pinning the image does not close this: the official Renovate image is a Node runtime, `spec.renovateConfig` supplies an executable JavaScript config file as a first-class field, and `RENOVATE_CONFIG_FILE` in `spec.extraEnv` can point at one from any mounted volume |
+| 5 | **Node escape** | `spec.extraVolumes[*].hostPath`, `securityContext.privileged`, `allowPrivilegeEscalation`, `spec.initContainers[*].securityContext.{privileged,allowPrivilegeEscalation}` | the node filesystem, and with it kubelet credentials and every secret on that node |
+| 6 | **Arbitrary code execution** | `spec.image`, `spec.initContainers[*].image`, `spec.extraEnv`, `spec.renovateConfig` | any image. Note that pinning the image does not close this: the official Renovate image is a Node runtime, `spec.renovateConfig` supplies an executable JavaScript config file as a first-class field, and `RENOVATE_CONFIG_FILE` in `spec.extraEnv` can point at one from any mounted volume |
 | 7 | **Namespace secret mounts** | `spec.extraEnvFrom`, `spec.extraVolumes` | mounts any secret in the namespace into the Renovate pod. This is the *documented feature set* (it is how SSH keys and CA certificates get in) and is equivalent to what `create pods` already grants |
 | 8 | **UI link phishing** | `spec.provider.publicEndpoint` | attacker-controlled links rendered as dashboard and PR links under the operator's own UI |
 | 9 | **Operator Valkey credentials** | any RenovateJob, with Valkey configured and `config.forwardCacheToJobs: true` (the default) | every run gets a Secret in the job's namespace holding the operator's Valkey URL, credentials included. Only the database index differs between the cache, the UI session store and the log store, so the same login reads every namespace's Renovate logs and can replay another user's stored UI session |
@@ -405,6 +405,8 @@ The API server refuses these at `kubectl apply`, and no operator setting re-enab
 | `spec.extraVolumes[*].hostPath` | mounts the node's filesystem, and with it every credential on that node |
 | `spec.securityContext.container.privileged` | equivalent to root on the host |
 | `spec.securityContext.container.allowPrivilegeEscalation` | the same, one step removed |
+| `spec.initContainers[*].securityContext.privileged` | equivalent to root on the host |
+| `spec.initContainers[*].securityContext.allowPrivilegeEscalation` | the same, one step removed |
 
 No documented Renovate use case needs any of them; see [extra-volumes.md](../configuration/extra-volumes.md) for
 what the supported volume types cover.
@@ -414,8 +416,8 @@ what the supported volume types cover.
 | Control | Default | What it bounds |
 |---|---|---|
 | `policy.allowedServiceAccounts` | `[]` (namespace default only) | `spec.serviceAccount.name`. Naming a ServiceAccount is how a job borrows another workload's identity, including the operator's own, which can read secrets |
-| `policy.allowRootUser` | `false` | `runAsUser: 0` and `runAsNonRoot: false` on either securityContext |
-| `policy.allowedImages` | the official Renovate repositories | `spec.image` |
+| `policy.allowRootUser` | `false` | `runAsUser: 0` and `runAsNonRoot: false` on `spec.securityContext` and `spec.initContainers[*].securityContext` |
+| `policy.allowedImages` | the official Renovate repositories | `spec.image` and `spec.initContainers[*].image` |
 
 ```yaml
 policy:
