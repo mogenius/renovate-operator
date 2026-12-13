@@ -119,7 +119,7 @@ fields had been written on the `RenovateJob` directly.
 
 ## RBAC
 
-The Helm chart grants the operator read access to both template kinds. In
-`rbac.ownNamespaceOnly` installs the namespaced `RenovateJobTemplate` is covered
-by the namespaced Role, and a small dedicated ClusterRole grants read on the
-cluster-scoped `ClusterRenovateJobTemplate`.
+In cluster-wide installs the operator reads both template kinds through the
+`<fullname>-read` ClusterRole. In `rbac.ownNamespaceOnly` installs the namespaced
+Role covers `RenovateJobTemplate`, and `ClusterRenovateJobTemplate` support is
+turned off.

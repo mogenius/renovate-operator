@@ -60,6 +60,16 @@ rules:
     verbs: ["get", "list", "watch"] # read-only for everyone else
 ```
 
+The chart does its part here: the operator's read access to its resources lives in a separate
+ClusterRole (`<fullname>-read`) with only `get`/`list`/`watch`, and that role is
+aggregated into the built-in `view`, `edit` and `admin` ClusterRoles, so namespace users can see
+RenovateJobs without being able to write them. Writing stays an explicit grant like the Role above.
+Turn the aggregation off with `rbac.aggregateToView: false` (the role stays, the operator needs it);
+with `rbac.ownNamespaceOnly` there is no aggregation.
+Everything in a spec, including `extraEnv[].value` and `renovateConfig.inline`, is then readable by
+namespace viewers, so keep credentials in Secrets via `secretRef`, `extraEnvFrom` or `valueFrom`
+([upgrade notes](../migration/upgrade-notes.md) show how to find literal values before upgrading).
+
 If your RenovateJobs are applied by a GitOps controller from a repository with reviewed commits, that
 review *is* your control, and you may reasonably decide you need nothing further. Note what the
 threat model then rests on: anyone who can merge to that repository, and any token that can push to

@@ -1,0 +1,84 @@
+chart:
+  appVersion: 0.1.0
+  version: 0.1.0
+suite: RBAC read access to the custom resources
+release:
+  name: renovate-operator-unittest
+  namespace: testing
+tests:
+- it: is labelled for view aggregation by default
+  templates:
+  - templates/clusterrole/clusterrole-read.yaml
+  asserts:
+  - hasDocuments:
+      count: 1
+  - isKind:
+      of: ClusterRole
+  - equal:
+      path: metadata.name
+      value: renovate-operator-unittest-renovate-operator-read
+  - equal:
+      path: metadata.labels
+      value:
+        rbac.authorization.k8s.io/aggregate-to-view: "true"
+
+- it: grants read-only access to every custom resource and its status
+  templates:
+  - templates/clusterrole/clusterrole-read.yaml
+  asserts:
+  - equal:
+      path: rules
+      value:
+      - apiGroups: ["renovate-operator.mogenius.com"]
+        resources:
+        - renovatejobs
+        - renovatejobs/status
+        - renovateprojects
+        - renovateprojects/status
+        - githubappinstallationsets
+        - githubappinstallationsets/status
+        - renovatejobtemplates
+        - clusterrenovatejobtemplates
+        verbs: ["get", "list", "watch"]
+
+- it: still renders without the label when aggregation is disabled, because the operator needs it
+  set:
+    rbac.aggregateToView: false
+  templates:
+  - templates/clusterrole/clusterrole-read.yaml
+  - templates/clusterrole/clusterrolebinding-read.yaml
+  asserts:
+  - hasDocuments:
+      count: 1
+  - notExists:
+      path: metadata.labels
+    template: templates/clusterrole/clusterrole-read.yaml
+
+- it: is bound to the operator's service account
+  templates:
+  - templates/clusterrole/clusterrolebinding-read.yaml
+  asserts:
+  - isKind:
+      of: ClusterRoleBinding
+  - equal:
+      path: roleRef
+      value:
+        apiGroup: rbac.authorization.k8s.io
+        kind: ClusterRole
+        name: renovate-operator-unittest-renovate-operator-read
+  - equal:
+      path: subjects
+      value:
+      - kind: ServiceAccount
+        name: renovate-operator-unittest-renovate-operator
+        namespace: testing
+
+- it: is not rendered when scoped to its own namespace
+  set:
+    rbac.ownNamespaceOnly: true
+  templates:
+  - templates/clusterrole/clusterrole-read.yaml
+  - templates/clusterrole/clusterrolebinding-read.yaml
+  asserts:
+  - hasDocuments:
+      count: 0

@@ -120,13 +120,20 @@ tests:
       content:
         apiGroups: ["renovate-operator.mogenius.com"]
         resources: ["githubappinstallationsets", "githubappinstallationsets/status", "githubappinstallationsets/finalizers"]
-        verbs: ["get", "list", "watch", "update", "patch"]
+        verbs: ["update", "patch"]
   - contains:
       path: rules
       content:
         apiGroups: ["renovate-operator.mogenius.com"]
         resources: ["renovatejobs", "renovatejobs/status", "renovatejobs/finalizers"]
-        verbs: ["create", "get", "list", "watch", "update", "patch", "delete"]
+        verbs: ["create", "update", "patch", "delete"]
+
+- it: ClusterRole leaves reading the custom resources to the -read ClusterRole
+  templates:
+  - templates/clusterrole/clusterrole.yaml
+  asserts:
+  - notExists:
+      path: rules[?(@.apiGroups[0] == "renovate-operator.mogenius.com")].verbs[?(@ == "get" || @ == "list" || @ == "watch" || @ == "*")]
 
 - it: Role lets GitHubAppInstallationSets manage RenovateJobs
   set:

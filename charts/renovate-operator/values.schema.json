@@ -366,7 +366,11 @@
       "additionalProperties": false,
       "properties": {
         "ownNamespaceOnly": { "type": "boolean" },
-        "watchNamespace": { "type": "string" }
+        "watchNamespace": { "type": "string" },
+        "aggregateToView": {
+          "description": "aggregate the operator's read-only ClusterRole for its custom resources into the built-in view, edit and admin ClusterRoles",
+          "type": "boolean"
+        }
       }
     },
     "policy": {

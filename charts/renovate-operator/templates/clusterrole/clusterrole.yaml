@@ -4,21 +4,19 @@ kind: ClusterRole
 metadata:
   name: {{ include "renovate-operator.fullname" . }}
 rules:
+  # Write verbs only: get/list/watch on the custom resources come from the
+  # -read ClusterRole (clusterrole-read.yaml), which is also aggregated into view.
   # finalizers subresource required for blockOwnerDeletion on OKD/OpenShift.
   # create/delete: GitHubAppInstallationSets generate one RenovateJob per installation.
   - apiGroups: ["renovate-operator.mogenius.com"]
     resources: ["renovatejobs", "renovatejobs/status", "renovatejobs/finalizers"]
-    verbs: ["create", "get", "list", "watch", "update", "patch", "delete"]
+    verbs: ["create", "update", "patch", "delete"]
   - apiGroups: ["renovate-operator.mogenius.com"]
     resources: ["githubappinstallationsets", "githubappinstallationsets/status", "githubappinstallationsets/finalizers"]
-    verbs: ["get", "list", "watch", "update", "patch"]
+    verbs: ["update", "patch"]
   - apiGroups: ["renovate-operator.mogenius.com"]
     resources: ["renovateprojects", "renovateprojects/status", "renovateprojects/finalizers"]
-    verbs: ["create", "get", "list", "watch", "update", "patch", "delete"]
-
-  - apiGroups: ["renovate-operator.mogenius.com"]
-    resources: ["renovatejobtemplates", "clusterrenovatejobtemplates"]
-    verbs: ["get", "list", "watch"]
+    verbs: ["create", "update", "patch", "delete"]
 
   # Allow create, get, list, update, delete on pods
   - apiGroups: [""]

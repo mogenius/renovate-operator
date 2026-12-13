@@ -63,6 +63,7 @@ Non-obvious rules that silently break security or state if skipped:
 - Secrets read at a caller-chosen key (i.e. not Renovate's well-known token names) require the `api.LabelAllowRef` label and a `Policy.ValidateReferencedSecret` call before any key is read.
 - New URL-valued spec fields need a check in `Policy.ValidateJobDestinations`; host matching is exact, no wildcards or subtrees.
 - New label/annotation/finalizer keys go in `api/v1alpha1` (`well_known_labels.go`/`annotation_key_constants.go`) and must be added to `ownedKeys` in `well_known_labels_test.go`.
+- In cluster-wide mode the operator reads its CRDs only through `charts/renovate-operator/templates/clusterrole/clusterrole-read.yaml`, which is also aggregated into the built-in view/edit/admin roles. A new CRD goes there (read), in `clusterrole.yaml` (write verbs only) and, if namespaced, in `templates/role/role.yaml` (all verbs, for `rbac.ownNamespaceOnly`); never put write verbs in the read role.
 - Every new `values.yaml` key needs a matching entry in `charts/renovate-operator/values.schema.json` (`additionalProperties: false` throughout) or installs reject it.
 - ConfigMaps/Secrets read by key from a spec bypass the informer cache (`main.go`'s `DisableFor`) — fetch live, don't assume they're cached.
 
