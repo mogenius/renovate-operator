@@ -1,0 +1,31 @@
+{{- if not .Values.rbac.ownNamespaceOnly }}
+# Read-only access to the operator's custom resources. The operator's own
+# ClusterRole carries only the write verbs and gets read access through this role
+# (clusterrolebinding-read.yaml), so it must always render; rbac.aggregateToView
+# only toggles the label.
+# With the label, the built-in view role picks these rules up. view is itself
+# aggregated into edit, and edit into admin, so only the view label is needed.
+# Never add write verbs here: a RenovateJob runs workloads with the referenced
+# platform credentials, so writing one stays an explicit grant.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "renovate-operator.fullname" . }}-read
+  {{- if .Values.rbac.aggregateToView }}
+  labels:
+    rbac.authorization.k8s.io/aggregate-to-view: "true"
+  {{- end }}
+rules:
+  # Listed explicitly so every new CRD gets a deliberate decision.
+  - apiGroups: ["renovate-operator.mogenius.com"]
+    resources:
+      - renovatejobs
+      - renovatejobs/status
+      - renovateprojects
+      - renovateprojects/status
+      - githubappinstallationsets
+      - githubappinstallationsets/status
+      - renovatejobtemplates
+      - clusterrenovatejobtemplates
+    verbs: ["get", "list", "watch"]
+{{- end }}

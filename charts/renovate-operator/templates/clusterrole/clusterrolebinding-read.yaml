@@ -1,0 +1,14 @@
+{{- if not .Values.rbac.ownNamespaceOnly }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "renovate-operator.fullname" . }}-read
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "renovate-operator.fullname" . }}-read
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "renovate-operator.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}
