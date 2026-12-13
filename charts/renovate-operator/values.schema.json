@@ -366,7 +366,8 @@
       "additionalProperties": false,
       "properties": {
         "ownNamespaceOnly": { "type": "boolean" },
-        "watchNamespace": { "type": "string" }
+        "watchNamespace": { "type": "string" },
+        "aggregateToView": { "type": "boolean" }
       }
     },
     "policy": {

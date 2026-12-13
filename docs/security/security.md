@@ -60,6 +60,17 @@ rules:
     verbs: ["get", "list", "watch"] # read-only for everyone else
 ```
 
+The chart already gives read access to the built-in roles: its `<fullname>-view` ClusterRole grants
+`get`, `list` and `watch` on every renovate-operator resource and carries the
+`rbac.authorization.k8s.io/aggregate-to-{view,edit,admin}` labels. Anyone bound to `view`, `edit`
+or `admin` can therefore read RenovateJobs and their status, but none of these roles gains write
+access, so `edit` does not let a namespace's developers create RenovateJobs. Set
+`rbac.aggregateToView: false` to turn this off. The ClusterRole is not rendered with
+`rbac.ownNamespaceOnly`, since that mode creates no cluster-scoped RBAC.
+
+Access in the operator's web UI is separate: it follows `authorization` in the chart values and
+`spec.access` on each RenovateJob, not Kubernetes RBAC.
+
 If your RenovateJobs are applied by a GitOps controller from a repository with reviewed commits, that
 review *is* your control, and you may reasonably decide you need nothing further. Note what the
 threat model then rests on: anyone who can merge to that repository, and any token that can push to

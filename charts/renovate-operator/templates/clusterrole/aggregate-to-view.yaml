@@ -1,0 +1,27 @@
+{{- if and .Values.rbac.aggregateToView (not .Values.rbac.ownNamespaceOnly) }}
+# Read-only access to the operator's custom resources, merged into the built-in
+# view, edit and admin ClusterRoles through their aggregation labels, so anyone
+# bound to one of those roles can read RenovateJobs and their status. No write
+# verbs: creating or patching a RenovateJob runs workloads with its credentials
+# (see docs/security/security.md), so that stays an explicit grant.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "renovate-operator.fullname" . }}-view
+  labels:
+    rbac.authorization.k8s.io/aggregate-to-view: "true"
+    rbac.authorization.k8s.io/aggregate-to-edit: "true"
+    rbac.authorization.k8s.io/aggregate-to-admin: "true"
+rules:
+  - apiGroups: ["renovate-operator.mogenius.com"]
+    resources:
+      - renovatejobs
+      - renovatejobs/status
+      - renovateprojects
+      - renovateprojects/status
+      - githubappinstallationsets
+      - githubappinstallationsets/status
+      - renovatejobtemplates
+      - clusterrenovatejobtemplates
+    verbs: ["get", "list", "watch"]
+{{- end }}
