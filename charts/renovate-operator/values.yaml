@@ -365,6 +365,8 @@ rbac:
   watchNamespace: ""
   # -- aggregate the operator's read-only ClusterRole for its custom resources into the built-in view, edit and admin ClusterRoles (no effect when ownNamespaceOnly is true)
   aggregateToView: true
+  # -- aggregate the operator's write ClusterRole for RenovateJobs, GitHubAppInstallationSets, job templates (and patch on RenovateProjects) into the built-in edit and admin ClusterRoles (no effect when ownNamespaceOnly is true)
+  aggregateToEdit: true
 
 policy:
   # -- master switch for the policy engine. **Off by default** so that a new install works

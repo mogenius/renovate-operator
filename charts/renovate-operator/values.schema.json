@@ -370,6 +370,10 @@
         "aggregateToView": {
           "description": "aggregate the operator's read-only ClusterRole for its custom resources into the built-in view, edit and admin ClusterRoles",
           "type": "boolean"
+        },
+        "aggregateToEdit": {
+          "description": "aggregate the operator's write ClusterRole for RenovateJobs, GitHubAppInstallationSets, job templates (and patch on RenovateProjects) into the built-in edit and admin ClusterRoles",
+          "type": "boolean"
         }
       }
     },

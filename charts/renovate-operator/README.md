@@ -157,6 +157,7 @@ Kubernetes: `>=1.29.0-0`
 | probes.liveness | object | `{"initialDelaySeconds":60,"timeoutSeconds":5}` | liveness probe timings; raise initialDelaySeconds if startup (valkey, OIDC discovery, S3) takes longer |
 | probes.port | int | `8083` | port of the controller-runtime health probe server |
 | probes.readiness | object | `{"timeoutSeconds":5}` | readiness probe timings |
+| rbac.aggregateToEdit | bool | `true` | aggregate the operator's write ClusterRole for RenovateJobs, GitHubAppInstallationSets, job templates (and patch on RenovateProjects) into the built-in edit and admin ClusterRoles (no effect when ownNamespaceOnly is true) |
 | rbac.aggregateToView | bool | `true` | aggregate the operator's read-only ClusterRole for its custom resources into the built-in view, edit and admin ClusterRoles (no effect when ownNamespaceOnly is true) |
 | rbac.ownNamespaceOnly | bool | `false` | support is disabled (no cluster-scoped RBAC, no watch). |
 | rbac.watchNamespace | string | `""` | optional: specify a custom namespace to watch (defaults to the release namespace when ownNamespaceOnly is true) |
