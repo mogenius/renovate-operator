@@ -5,8 +5,8 @@
 # only toggles the label.
 # With the label, the built-in view role picks these rules up. view is itself
 # aggregated into edit, and edit into admin, so only the view label is needed.
-# Never add write verbs here: a RenovateJob runs workloads with the referenced
-# platform credentials, so writing one stays an explicit grant.
+# Never add write verbs here: everyone with view gets these rules. User write
+# access lives in clusterrole-write.yaml.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:

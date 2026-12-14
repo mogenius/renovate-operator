@@ -1,0 +1,103 @@
+chart:
+  appVersion: 0.1.0
+  version: 0.1.0
+suite: RBAC write access to the user-authored custom resources
+release:
+  name: renovate-operator-unittest
+  namespace: testing
+tests:
+- it: is labelled for edit aggregation by default
+  templates:
+  - templates/clusterrole/clusterrole-write.yaml
+  asserts:
+  - hasDocuments:
+      count: 1
+  - isKind:
+      of: ClusterRole
+  - equal:
+      path: metadata.name
+      value: renovate-operator-unittest-renovate-operator-write
+  - equal:
+      path: metadata.labels
+      value:
+        rbac.authorization.k8s.io/aggregate-to-edit: "true"
+
+- it: grants write on the user-authored resources only
+  templates:
+  - templates/clusterrole/clusterrole-write.yaml
+  asserts:
+  - equal:
+      path: rules
+      value:
+      - apiGroups: ["renovate-operator.mogenius.com"]
+        resources:
+        - renovatejobs
+        - githubappinstallationsets
+        - renovatejobtemplates
+        - clusterrenovatejobtemplates
+        verbs: ["create", "update", "patch", "delete", "deletecollection"]
+      - apiGroups: ["renovate-operator.mogenius.com"]
+        resources: ["renovateprojects"]
+        verbs: ["patch"]
+
+- it: never grants subresources
+  templates:
+  - templates/clusterrole/clusterrole-write.yaml
+  asserts:
+  - notExists:
+      path: rules[*].resources[?(@ =~ /.*\/(status|finalizers)$/)]
+
+- it: grants only patch on RenovateProjects, which the operator creates and deletes
+  templates:
+  - templates/clusterrole/clusterrole-write.yaml
+  asserts:
+  - lengthEqual:
+      path: rules[?(@.resources[0] == "renovateprojects")].resources
+      count: 1
+  - equal:
+      path: rules[?(@.resources[0] == "renovateprojects")].verbs
+      value: ["patch"]
+  - notExists:
+      path: rules[?(@.resources[0] != "renovateprojects")].resources[?(@ == "renovateprojects")]
+
+- it: still renders without the label when aggregation is disabled, because the operator needs it
+  set:
+    rbac.aggregateToEdit: false
+  templates:
+  - templates/clusterrole/clusterrole-write.yaml
+  - templates/clusterrole/clusterrolebinding-write.yaml
+  asserts:
+  - hasDocuments:
+      count: 1
+  - notExists:
+      path: metadata.labels
+    template: templates/clusterrole/clusterrole-write.yaml
+
+- it: is bound to the operator's service account
+  templates:
+  - templates/clusterrole/clusterrolebinding-write.yaml
+  asserts:
+  - isKind:
+      of: ClusterRoleBinding
+  - equal:
+      path: roleRef
+      value:
+        apiGroup: rbac.authorization.k8s.io
+        kind: ClusterRole
+        name: renovate-operator-unittest-renovate-operator-write
+  - equal:
+      path: subjects
+      value:
+      - kind: ServiceAccount
+        name: renovate-operator-unittest-renovate-operator
+        namespace: testing
+
+- it: is not rendered when scoped to its own namespace
+  set:
+    rbac.ownNamespaceOnly: true
+  templates:
+  - templates/clusterrole/clusterrole-write.yaml
+  - templates/clusterrole/clusterrolebinding-write.yaml
+  asserts:
+  - hasDocuments:
+      count: 0

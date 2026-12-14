@@ -2,6 +2,10 @@
 
 Annotation triggers let you imperatively kick off actions on a `RenovateJob` or `RenovateProject` without waiting for the next scheduled cron run. Set an annotation on the resource and the operator picks it up on the next reconcile loop (within ~1 minute), executes the action, and removes the annotation — making each trigger a one-shot command.
 
+Setting an annotation needs `patch` on the resource. With the chart's defaults, everyone bound to
+the built-in `edit` or `admin` role in a namespace has it on both kinds there
+(`rbac.aggregateToEdit`, see [Security](../security/security.md#1-restrict-who-can-write-renovatejobs)).
+
 > **Why annotations instead of labels?**
 > Kubernetes label values cannot contain slashes (`/`), which makes them incompatible with typical project names like `org/repo`. Annotations have no such restriction.
 

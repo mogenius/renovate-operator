@@ -149,8 +149,11 @@ one — check the repository's own `renovate.json` and the Dependency Dashboard 
 ## Multi-tenant RenovateJob creation
 
 For teams that want repo owners to have finer control — their own schedule, their own credentials,
-their own parallelism — you can grant users the ability to create `RenovateJob` objects directly
-in their own namespaces using Kubernetes RBAC.
+their own parallelism — users can create `RenovateJob` objects directly in their own namespaces.
+
+By default the chart aggregates write access to RenovateJobs into the built-in `edit` and `admin`
+ClusterRoles (`rbac.aggregateToEdit`), so anyone bound to either in a namespace can do this
+without further setup. If you turned that off, grant it explicitly:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -178,11 +181,14 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ```
 
-Users then create a `RenovateJob` in their own namespace just like the operator's admins do. The
-policy engine still applies — `spec.provider.endpoint`, `spec.webhook.baseUrl`, and
-`spec.secretRef`-referenced secrets are validated against the operator's allow-list, so a user
-cannot point Renovate at an arbitrary host or read secrets they don't own. See
-[Security](../security/security.md) for the full list of restrictions.
+Users then create a `RenovateJob` in their own namespace just like the operator's admins do. With
+the policy engine enabled (it is off by default), `spec.provider.endpoint` and
+`spec.webhook.baseUrl` are checked against the operator's allowed hosts, and secrets named by
+`spec.webhook.sync.secretRef`, `spec.webhook.authentication.secretRef` or `spec.githubAppReference`
+must opt in, so a user cannot point Renovate at an arbitrary host or read arbitrary secret keys.
+The chart hands out write access by default, so on a cluster shared by teams enable the policy
+engine; [Security](../security/security.md#1-restrict-who-can-write-renovatejobs) lists what write
+access reaches either way.
 
 Keep in mind that each `RenovateJob` runs its own discovery cycle and holds its own credential
 reference, so this model works best when teams are already separated by namespace and each team
