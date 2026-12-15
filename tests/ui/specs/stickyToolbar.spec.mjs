@@ -59,6 +59,26 @@ test.describe("sticky dashboard toolbar", () => {
     await expect(dashboard.toolbar).toBeInViewport();
   });
 
+  test("shows how fresh the list is and refreshes on demand from the toolbar", async ({
+    dashboard,
+  }) => {
+    const renovateJobs = buildMultiJobDashboard({ jobCount: 1, projectsPerJob: 2 });
+
+    await dashboard.open(renovateJobs);
+
+    const control = dashboard.toolbar.getByTestId("refresh-control");
+    await expect(control).toBeVisible();
+    await expect(control.getByTestId("last-updated")).toHaveText(
+      /Updated (just now|\d+s ago)/,
+    );
+    await expect(control.getByRole("button", { name: "Refresh jobs" })).toBeVisible();
+
+    const before = dashboard.jobsRequests;
+    await control.getByRole("button", { name: "Refresh jobs" }).click();
+    await expect.poll(() => dashboard.jobsRequests).toBeGreaterThan(before);
+    await expect(control.getByTestId("last-updated")).toHaveText(/Updated (just now|\d+s ago)/);
+  });
+
   // Pinning the toolbar put it in the same stack as the execution-options popover
   // and the full-page overlay that dismisses it. The overlay has to stay on top of
   // the toolbar: cards < toolbar < overlay < menu. With the toolbar above it, the

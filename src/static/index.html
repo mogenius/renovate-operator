@@ -669,10 +669,70 @@
         [['?'], 'Toggle this panel'],
       ];
 
+      // Lives in the sticky toolbar: shows how fresh the list is and refreshes
+      // on demand. Its own one-second tick keeps the whole dashboard from
+      // re-rendering just to age the label.
+      function RefreshControl({ lastUpdated, refreshing, onRefresh }) {
+        const [now, setNow] = useState(() => Date.now());
+
+        useEffect(() => {
+          if (lastUpdated === null) return;
+          setNow(Date.now());
+          const tick = setInterval(() => setNow(Date.now()), 1000);
+          return () => clearInterval(tick);
+        }, [lastUpdated]);
+
+        const label = (() => {
+          if (refreshing) return "Refreshing…";
+          if (lastUpdated === null) return "Not updated yet";
+          const seconds = Math.max(0, Math.floor((now - lastUpdated) / 1000));
+          if (seconds < 5) return "Updated just now";
+          if (seconds < 60) return `Updated ${seconds}s ago`;
+          const minutes = Math.floor(seconds / 60);
+          return `Updated ${minutes}m ago`;
+        })();
+
+        return (
+          <div className="ml-auto flex items-center gap-2 shrink-0 pl-2" data-testid="refresh-control">
+            <span
+              className="text-xs text-gray-400 dark:text-slate-500 whitespace-nowrap"
+              data-testid="last-updated"
+              aria-live="off"
+            >
+              {label}
+            </span>
+            <button
+              type="button"
+              onClick={onRefresh}
+              disabled={refreshing}
+              aria-label="Refresh jobs"
+              title="Refresh jobs now"
+              data-testid="refresh-button"
+              className="flex items-center gap-1 px-2 py-1 rounded-lg border border-gray-200 dark:border-slate-700 text-xs font-medium text-gray-600 dark:text-slate-300 hover:bg-gray-50 dark:hover:bg-slate-700/50 hover:text-primary dark:hover:text-primary transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <svg
+                className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`}
+                fill="none"
+                stroke="currentColor"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+              >
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+              </svg>
+              Refresh
+            </button>
+          </div>
+        );
+      }
+
       function App() {
         const [jobs, setJobs] = useState([]);
         const [loading, setLoading] = useState(true);
         const [error, setError] = useState(null);
+        // When the last successful refresh landed, so the toolbar can say how
+        // fresh the list is and offer an explicit refresh beside that.
+        const [lastUpdated, setLastUpdated] = useState(null);
+        const [refreshing, setRefreshing] = useState(false);
         const [stats, setStats] = useState({
           total: 0,
           scheduled: 0,
@@ -1021,6 +1081,7 @@
             hasLoadedOnce.current = true;
             setJobs(jobsList);
             setStats(calculateStats(jobsList));
+            setLastUpdated(Date.now());
           } catch (err) {
             console.error("Error loading jobs:", err);
             setError(err.message);
@@ -1029,6 +1090,15 @@
             setLoading(false);
           }
         }, [addToast]);
+
+        const refreshJobs = useCallback(async () => {
+          setRefreshing(true);
+          try {
+            await loadJobs();
+          } finally {
+            setRefreshing(false);
+          }
+        }, [loadJobs]);
 
         const runDiscovery = async (job) => {
           if (job.discoveryRunning) return;
@@ -1548,6 +1618,11 @@
                   onClick={() => toggleStatFilter("withIssues")}
                   selected={selectedStatFilter === "withIssues"}
                   title="Show only jobs with warnings or errors"
+                />
+                <RefreshControl
+                  lastUpdated={lastUpdated}
+                  refreshing={refreshing}
+                  onRefresh={refreshJobs}
                 />
               </div>
 

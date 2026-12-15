@@ -127,6 +127,30 @@ test.describe("logs page", () => {
     await expect(logs.row("Repository started")).toHaveCount(0);
   });
 
+  test("the level filter exposes disclosure ARIA and closes on Escape returning focus", async ({ logs }) => {
+    await logs.open(buildRenovateRunLog());
+
+    const trigger = logs.levelFilterButton;
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expect(trigger).toHaveAttribute("aria-haspopup", "true");
+    await expect(trigger).toHaveAttribute("aria-controls", "logs-level-filter");
+
+    await logs.searchInput.fill("Repository");
+    await trigger.click();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    const panel = logs.page.locator("#logs-level-filter");
+    await expect(panel).toBeVisible();
+    await expect(panel).toHaveAttribute("role", "group");
+    await expect(panel).toHaveAttribute("aria-label", "Filter by log level");
+
+    await logs.page.keyboard.press("Escape");
+    await expect(panel).toBeHidden();
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expect(trigger).toBeFocused();
+    // Closing the disclosure must not also clear the search behind it.
+    await expect(logs.searchInput).toHaveValue("Repository");
+  });
+
   test("says so when nothing matches instead of showing an empty list", async ({ logs }) => {
     await logs.open(buildRenovateRunLog());
 

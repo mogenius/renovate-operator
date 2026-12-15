@@ -31,6 +31,8 @@ class DashboardPage {
     this.triggerAllRequests = [];
     /** Bodies the page POSTed to /api/v1/renovatejob/suspend, oldest first. */
     this.suspendRequests = [];
+    /** How many times the page fetched /api/v1/renovatejobs. */
+    this.jobsRequests = 0;
   }
 
   async stubApi(renovateJobs) {
@@ -41,9 +43,10 @@ class DashboardPage {
     await this.page.route("**/api/v1/version", (route) =>
       route.fulfill({ json: { version: OPERATOR_VERSION } }),
     );
-    await this.page.route("**/api/v1/renovatejobs", (route) =>
-      route.fulfill({ json: renovateJobs }),
-    );
+    await this.page.route("**/api/v1/renovatejobs", (route) => {
+      this.jobsRequests++;
+      return route.fulfill({ json: renovateJobs });
+    });
     // Recorded rather than only acknowledged: which projects the page names in the
     // body is the whole point of the trigger-scope spec.
     await this.page.route("**/api/v1/renovate/all", (route) => {

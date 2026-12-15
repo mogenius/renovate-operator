@@ -161,7 +161,9 @@
 
       const [logs, setLogs] = useState(null);
       const [loading, setLoading] = useState(true);
-      const [streamFinished, setStreamFinished] = useState(false);
+      // loading | streaming | completed | disconnected | failed
+      const [streamStatus, setStreamStatus] = useState("loading");
+      const [retryToken, setRetryToken] = useState(0);
       const [error, setError] = useState(null);
       const [version, setVersion] = useState(null);
       const [authInfo, setAuthInfo] = useState(null);
@@ -196,43 +198,75 @@
           .catch(() => { });
       }, []);
 
+      const validTarget = Boolean(renovate && namespace && project);
+      const retryStream = useCallback(() => setRetryToken((token) => token + 1), []);
+
       useEffect(() => {
-        if (!renovate || !namespace || !project) {
+        if (!validTarget) {
           setError("Missing required query parameters: namespace, renovate, project.");
           setLoading(false);
+          setStreamStatus("failed");
           return;
         }
 
         const entries = [];
         const url = `${BASE}/api/v1/logs?namespace=${encodeURIComponent(namespace)}&renovate=${encodeURIComponent(renovate)}&project=${encodeURIComponent(project)}`;
         const es = new EventSource(url);
+        // Set once the server ends the stream normally or this attempt is
+        // abandoned, so a late error cannot overwrite the final state.
+        let settled = false;
+
+        setLogs(null);
+        setError(null);
+        setLoading(true);
+        setStreamStatus("loading");
+
+        es.onopen = () => {
+          if (settled) return;
+          setStreamStatus("streaming");
+        };
 
         es.onmessage = (event) => {
+          if (settled) return;
           try {
             entries.push(JSON.parse(event.data));
             setLogs([...entries]);
             setLoading(false);
+            setStreamStatus("streaming");
           } catch { }
         };
 
         es.addEventListener("done", () => {
+          if (settled) return;
+          settled = true;
           es.close();
           if (entries.length === 0) setLogs([]);
           setLoading(false);
-          setStreamFinished(true);
+          setStreamStatus("completed");
         });
 
+        // EventSource reports both a dropped connection and a non-2xx response
+        // through onerror. Only the server's `done` event means the job finished;
+        // without it the stream was interrupted, so keep whatever arrived and
+        // say so instead of claiming the run completed.
         es.onerror = () => {
+          if (settled) return;
+          settled = true;
           es.close();
-          if (entries.length === 0) {
-            setError("Failed to load logs. The job may have been cleaned up already.");
-          }
           setLoading(false);
-          setStreamFinished(true);
+          if (entries.length === 0) {
+            setStreamStatus("failed");
+            setError("Failed to load logs. The connection was interrupted or the job may have been cleaned up.");
+          } else {
+            setStreamStatus("disconnected");
+          }
         };
 
-        return () => es.close();
-      }, [namespace, renovate, project]);
+        return () => {
+          settled = true;
+          es.close();
+        };
+      }, [namespace, renovate, project, validTarget, retryToken]);
 
       const errorCount = useMemo(() => logs ? logs.filter(e => e.level >= 50).length : null, [logs]);
       const warnCount  = useMemo(() => logs ? logs.filter(e => e.level >= 40 && e.level < 50).length : null, [logs]);
@@ -267,6 +301,7 @@
       }, [selectedLevels]);
       const [filterOpen, setFilterOpen] = useState(false);
       const filterRef = useRef(null);
+      const filterButtonRef = useRef(null);
 
       useEffect(() => {
         if (!filterOpen) return;
@@ -373,6 +408,15 @@
             return;
           }
           if (showShortcuts) return;
+          // The level filter is a disclosure: Escape closes it and returns focus
+          // to its trigger instead of falling through to clear the search.
+          if (filterOpen && e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            setFilterOpen(false);
+            filterButtonRef.current?.focus();
+            return;
+          }
           if (inInput) {
             if (e.key === 'Escape') { setSearchQuery(''); e.target.blur(); }
             return;
@@ -426,7 +470,7 @@
         };
         document.addEventListener('keydown', handleKeyDown);
         return () => document.removeEventListener('keydown', handleKeyDown);
-      }, [showShortcuts, filteredLogs, focusedRow, scrollToTop, scrollToBottom, handleCopy, handleDownload]);
+      }, [showShortcuts, filterOpen, filteredLogs, focusedRow, scrollToTop, scrollToBottom, handleCopy, handleDownload]);
 
       useEffect(() => {
         if (focusedRow !== null && logRowRefsRef.current[focusedRow]) {
@@ -453,7 +497,7 @@
               <StatBadge label="Warnings" value={warnCount === null ? '-' : warnCount} valueClass="text-warning" />
               {/* Whether the log is still growing belongs next to the counters that
                   keep changing with it, not on a line that scrolls away. */}
-              {!loading && !streamFinished && (
+              {!loading && streamStatus === "streaming" && (
                 <span className="flex items-center gap-1.5 shrink-0 text-xs text-success font-medium">
                   <span className="relative flex h-2 w-2">
                     <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-success opacity-75"></span>
@@ -462,12 +506,30 @@
                   Streaming
                 </span>
               )}
-              {streamFinished && (
+              {!loading && streamStatus === "completed" && (
                 <span className="flex items-center gap-1.5 shrink-0 text-xs text-gray-400 dark:text-slate-500 font-medium">
                   <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
                   </svg>
                   Completed
+                </span>
+              )}
+              {!loading && streamStatus === "disconnected" && (
+                <span className="flex items-center gap-1.5 shrink-0">
+                  <span role="status" className="flex items-center gap-1.5 text-xs text-warning font-medium">
+                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+                    </svg>
+                    Disconnected
+                  </span>
+                  <button
+                    type="button"
+                    onClick={retryStream}
+                    className="text-xs font-medium text-primary hover:text-primary-hover transition-colors"
+                    aria-label="Retry loading logs"
+                  >
+                    Retry
+                  </button>
                 </span>
               )}
             </div>
@@ -503,6 +565,11 @@
                   {/* Level filter dropdown */}
                   <div className="relative" ref={filterRef}>
                     <button
+                      ref={filterButtonRef}
+                      type="button"
+                      aria-haspopup="true"
+                      aria-expanded={filterOpen}
+                      aria-controls="logs-level-filter"
                       onClick={() => setFilterOpen(o => !o)}
                       className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-gray-300 dark:border-slate-600 hover:bg-gray-100 dark:hover:bg-slate-700 transition-all text-sm font-medium text-gray-700 dark:text-slate-200"
                     >
@@ -515,7 +582,12 @@
                       )}
                     </button>
                     {filterOpen && (
-                      <div className="absolute right-0 mt-1 z-10 bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-600 rounded-lg shadow-lg py-1 min-w-[130px]">
+                      <div
+                        id="logs-level-filter"
+                        role="group"
+                        aria-label="Filter by log level"
+                        className="absolute right-0 mt-1 z-10 bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-600 rounded-lg shadow-lg py-1 min-w-[130px]"
+                      >
                         <label className="flex items-center gap-2.5 px-3 py-1.5 cursor-pointer hover:bg-gray-50 dark:hover:bg-slate-700 select-none">
                           <input
                             type="checkbox"
@@ -590,10 +662,51 @@
 
           <main className="flex-1 max-w-7xl mx-auto w-full px-3 sm:px-6 lg:px-8 pt-4 sm:pt-6 pb-8">
             <div className="mb-4">
-              <h1 className="text-lg font-semibold text-gray-900 dark:text-slate-100">Logs</h1>
-              {project && (
-                <p className="text-sm text-gray-500 dark:text-slate-400 font-mono break-all">{project}</p>
-              )}
+              <a
+                href={`${BASE}/`}
+                data-testid="logs-back-link"
+                className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:text-primary-hover transition-colors"
+              >
+                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
+                </svg>
+                Back to dashboard
+              </a>
+              <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <h1 className="text-lg font-semibold text-gray-900 dark:text-slate-100">Logs</h1>
+                {(namespace || renovate || project) && (
+                  <nav aria-label="Log context" data-testid="logs-context" className="min-w-0">
+                    <ol className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm text-gray-500 dark:text-slate-400">
+                      {namespace && (
+                        <li className="min-w-0">
+                          <span className="text-gray-400 dark:text-slate-500">Namespace </span>
+                          <span className="font-mono text-gray-700 dark:text-slate-200 break-all">{namespace}</span>
+                        </li>
+                      )}
+                      {namespace && renovate && <li aria-hidden="true" className="text-gray-300 dark:text-slate-600">/</li>}
+                      {renovate && (
+                        <li className="min-w-0">
+                          <span className="text-gray-400 dark:text-slate-500">Job </span>
+                          <span className="font-mono text-gray-700 dark:text-slate-200 break-all">{renovate}</span>
+                        </li>
+                      )}
+                      {(namespace || renovate) && project && <li aria-hidden="true" className="text-gray-300 dark:text-slate-600">/</li>}
+                      {project && (
+                        <li className="min-w-0">
+                          <span className="text-gray-400 dark:text-slate-500">Project </span>
+                          <a
+                            href={`${BASE}/?search=${encodeURIComponent(project)}`}
+                            className="font-mono text-primary hover:text-primary-hover transition-colors break-all"
+                            title="View this project on the dashboard"
+                          >
+                            {project}
+                          </a>
+                        </li>
+                      )}
+                    </ol>
+                  </nav>
+                )}
+              </div>
             </div>
 
             {loading && (
@@ -604,14 +717,26 @@
             )}
 
             {error && (
-              <div className="rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 p-4 text-red-700 dark:text-red-400 text-sm">
-                {error}
+              <div
+                role="alert"
+                className="rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 p-4 text-red-700 dark:text-red-400 text-sm"
+              >
+                <p>{error}</p>
+                {validTarget && (
+                  <button
+                    type="button"
+                    onClick={retryStream}
+                    className="mt-3 px-3 py-1.5 rounded-lg bg-primary hover:bg-primary-hover text-white text-sm font-medium transition-colors"
+                  >
+                    Retry
+                  </button>
+                )}
               </div>
             )}
 
             {!loading && !error && logs && logs.length === 0 && (
               <div className="text-center py-16 text-gray-400 dark:text-slate-500 text-sm">
-                No log entries found. The job may have been cleaned up already.
+                No log entries were returned. The job may have been cleaned up already.
               </div>
             )}
 
