@@ -854,13 +854,16 @@
         const searchFilteredJobs = useMemo(() => {
           const term = searchTerm.trim().toLowerCase();
           if (!term) return filteredJobs;
-          return filteredJobs
-            .map((job) => ({
-              ...job,
-              projects: (Array.isArray(job.projects) ? job.projects : [])
-                .filter((p) => (p.name || "").toLowerCase().includes(term)),
-            }))
-            .filter((job) => job.projects.length > 0);
+          const nameMatches = (name) => (name || "").toLowerCase().includes(term);
+          // A job matched by its own name keeps all its projects, whose names often
+          // say nothing about the job they belong to. Any other job keeps only the
+          // projects that match.
+          return filteredJobs.flatMap((job) => {
+            if (nameMatches(job.name)) return [job];
+            const projects = (Array.isArray(job.projects) ? job.projects : [])
+              .filter((project) => nameMatches(project.name));
+            return projects.length > 0 ? [{ ...job, projects }] : [];
+          });
         }, [filteredJobs, searchTerm]);
 
         // The stat badges and the search box narrow every card's project list, but a
@@ -1578,7 +1581,7 @@
 
               {(!loading || jobs.length > 0) && (
                 <div className="flex items-center gap-2">
-                  <label htmlFor="project-search" className="sr-only">Search projects</label>
+                  <label htmlFor="project-search" className="sr-only">Search jobs and projects</label>
                   <div className="relative flex-1 min-w-0">
                     <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">
                       <svg className="h-4 w-4 text-gray-400 dark:text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
@@ -1591,9 +1594,9 @@
                       value={searchTerm}
                       onChange={(e) => setSearchTerm(e.target.value)}
                       onKeyDown={(e) => { if (e.key === "Escape") { clearSearch(); e.target.blur(); } }}
-                      placeholder="Search projects…"
+                      placeholder="Search jobs and projects…"
                       className="block w-full rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-800 py-1.5 pl-9 pr-9 text-sm text-gray-900 dark:text-slate-100 placeholder:text-gray-400 dark:placeholder:text-slate-500 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-                      aria-label="Search projects by name"
+                      aria-label="Search jobs and projects by name"
                     />
                     {searchTerm && (
                       <button
@@ -1942,14 +1945,14 @@
                       </svg>
                       <h3 className="text-lg font-semibold text-gray-700 dark:text-slate-300 mb-2">
                         {searchTerm.trim()
-                          ? "No projects match your search"
+                          ? "No jobs or projects match your search"
                           : selectedStatFilter
                           ? "No jobs match this filter"
                           : "No Renovate Jobs Found"}
                       </h3>
                       <p className="text-gray-500 dark:text-slate-400 mb-4">
                         {searchTerm.trim()
-                          ? `No projects found matching "${searchTerm.trim()}".`
+                          ? `No jobs or projects found matching "${searchTerm.trim()}".`
                           : selectedStatFilter
                           ? `Try clearing the ${STAT_FILTER_LABELS[selectedStatFilter]} filter to see all jobs again.`
                           : "Create a RenovateJob resource to get started."}
