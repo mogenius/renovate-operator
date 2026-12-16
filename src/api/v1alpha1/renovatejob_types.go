@@ -96,6 +96,13 @@ type RenovateJobSpec struct {
 	// Additional volume mounts for the renovate pods
 	// +kubebuilder:validation:MaxItems=64
 	ExtraVolumeMounts []corev1.VolumeMount `json:"extraVolumeMounts,omitempty"`
+	// Init containers to run before the main renovate container in discovery and executor pods.
+	// privileged and allowPrivilegeEscalation are rejected: both hand the pod a route off the node.
+	// +optional
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:XValidation:rule="self.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged)",message="privileged initContainers are not allowed on RenovateJob pods"
+	// +kubebuilder:validation:XValidation:rule="self.all(c, !has(c.securityContext) || !has(c.securityContext.allowPrivilegeEscalation) || !c.securityContext.allowPrivilegeEscalation)",message="allowPrivilegeEscalation is not allowed on RenovateJob initContainers"
+	InitContainers []corev1.Container `json:"initContainers,omitempty"`
 	// Image pull secrets for the renovate pods
 	ImagePullSecrets []corev1.LocalObjectReference `json:"imagePullSecrets,omitempty"`
 	// Image pull policy for the renovate containers. Defaults to the Kubernetes default
@@ -524,6 +531,12 @@ func (in *RenovateJobSpec) DeepCopyInto(out *RenovateJobSpec) {
 		out.ExtraVolumeMounts = make([]corev1.VolumeMount, len(in.ExtraVolumeMounts))
 		for i := range in.ExtraVolumeMounts {
 			in.ExtraVolumeMounts[i].DeepCopyInto(&out.ExtraVolumeMounts[i])
+		}
+	}
+	if in.InitContainers != nil {
+		out.InitContainers = make([]corev1.Container, len(in.InitContainers))
+		for i := range in.InitContainers {
+			in.InitContainers[i].DeepCopyInto(&out.InitContainers[i])
 		}
 	}
 	if in.ImagePullSecrets != nil {

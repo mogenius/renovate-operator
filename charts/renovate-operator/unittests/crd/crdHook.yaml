@@ -8,14 +8,15 @@ release:
 tests:
 # The hook used to name one CRD file explicitly, so adding a second CRD to the
 # chart left it uninstalled and the operator failed later, on the first API call
-# needing the missing kind.
+# needing the missing kind. Each CRD now gets its own ConfigMap (to stay under
+# Kubernetes' 1 MiB ConfigMap limit) projected into /crd.
 - it: mounts the RenovateJob CRD
   set:
     crd.install: true
     crd.mode: hook
   templates:
   - templates/crd-hook.yaml
-  documentIndex: 3
+  documentIndex: 5
   asserts:
   - isKind:
       of: ConfigMap
@@ -28,20 +29,22 @@ tests:
     crd.mode: hook
   templates:
   - templates/crd-hook.yaml
-  documentIndex: 3
+  documentIndex: 7
   asserts:
+  - isKind:
+      of: ConfigMap
   - exists:
       path: data["renovate-operator.mogenius.com_renovateprojects.yaml"]
 
 # Applying the directory rather than a named file is what keeps the two in step:
-# whatever the ConfigMap mounts gets applied.
+# whatever the ConfigMaps project into /crd gets applied.
 - it: applies the whole mounted directory
   set:
     crd.install: true
     crd.mode: hook
   templates:
   - templates/crd-hook.yaml
-  documentIndex: 4
+  documentIndex: 8
   asserts:
   - isKind:
       of: Job
@@ -51,6 +54,16 @@ tests:
   - notContains:
       path: spec.template.spec.containers[0].command
       content: /crd/renovatejob.yaml
+  - contains:
+      path: spec.template.spec.volumes[0].projected.sources
+      content:
+        configMap:
+          name: renovate-operator-unittest-renovate-operator-crd-renovatejobs
+  - contains:
+      path: spec.template.spec.volumes[0].projected.sources
+      content:
+        configMap:
+          name: renovate-operator-unittest-renovate-operator-crd-renovateprojects
 
 - it: leaves the hook job's user and group ids to the platform on OpenShift
   set:
@@ -59,7 +72,7 @@ tests:
     openshift: true
   templates:
   - templates/crd-hook.yaml
-  documentIndex: 4
+  documentIndex: 8
   asserts:
   - isKind:
       of: Job

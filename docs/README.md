@@ -28,6 +28,7 @@ RenovateJob and Operator Settings to customize your experience.
 | [Renovate Configuration](./configuration/renovate-config.md)  | Inline or ConfigMap-based Renovate config file              |
 | [Scheduling](./configuration/scheduling.md)                   | Node selectors, affinity, tolerations, priority classes     |
 | [Extra Volumes](./configuration/extra-volumes.md)             | Mounting ConfigMaps, Secrets, and ephemeral scratch volumes |
+| [Init Containers](./configuration/init-containers.md)         | Running init containers before discovery and executor pods  |
 | [Image Pull Secrets](./configuration/image-pull-secrets.md)   | Private registry authentication                             |
 | [Base Path](./configuration/base-path.md)                     | Serving the UI under a sub-path                             |
 | [Timezone](./configuration/timezone.md)                       | Per-schedule `CRON_TZ=` prefix and global `TZ` env var     |
