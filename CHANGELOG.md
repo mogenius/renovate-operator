@@ -1,5 +1,19 @@
 # Changelog
 
+## [7.3.0](https://github.com/mogenius/renovate-operator/compare/7.2.0...7.3.0) (2026-12-16)
+
+
+### Features
+
+* **chart:** aggregate read access to the CRDs into view, edit and admin ([22a79f0](https://github.com/mogenius/renovate-operator/commit/22a79f0cffe5adf8f18d883827dad28588d85231))
+* **chart:** aggregate write access to the CRDs into edit and admin ([db1c451](https://github.com/mogenius/renovate-operator/commit/db1c451f6789efcda7ea7ecf966ad7ada8231da8))
+* **ui:** print multi-line log values such as stack traces line by line ([bcaf1a9](https://github.com/mogenius/renovate-operator/commit/bcaf1a9c0fc08e516bceab4846181a9b63e63357))
+
+
+### Bug Fixes
+
+* **webhook:** serve unified-host webhooks under the base path ([4ace262](https://github.com/mogenius/renovate-operator/commit/4ace2629184cd37f99a51df54c2a4e6c2784f3f6)), closes [#904](https://github.com/mogenius/renovate-operator/issues/904)
+
 ## [7.2.0](https://github.com/mogenius/renovate-operator/compare/7.1.0...7.2.0) (2026-12-10)
 
 
