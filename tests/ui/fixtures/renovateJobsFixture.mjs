@@ -545,6 +545,31 @@ export function buildDashboardWithNestedProjectPaths() {
 }
 
 /**
+ * Two jobs that both track a repository called `acme/shared`, plus one project
+ * each that no other job has. Pinning has to tell the two shared projects apart
+ * even though their names collide, because the same repository can be followed
+ * by several RenovateJobs.
+ */
+export function buildDashboardWithSharedProjectNames() {
+  return [
+    buildRenovateJob({
+      name: "team-alpha",
+      projects: [
+        buildProject({ name: "acme/shared", status: PROJECT_STATUSES.completed }),
+        buildProject({ name: "acme/alpha-only", status: PROJECT_STATUSES.failed }),
+      ],
+    }),
+    buildRenovateJob({
+      name: "team-beta",
+      projects: [
+        buildProject({ name: "acme/shared", status: PROJECT_STATUSES.completed }),
+        buildProject({ name: "acme/beta-only", status: PROJECT_STATUSES.failed }),
+      ],
+    }),
+  ];
+}
+
+/**
  * Three jobs of which two have a failing project. Under `?filter=failed` the
  * dashboard shows those two and hides the third entirely, which is the setup the
  * expand-all / collapse-all scoping needs: one job the filter leaves behind plus

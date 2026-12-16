@@ -156,6 +156,15 @@
 
       const jobStorageKey = (job) => `${job.namespace}/${job.name}`;
 
+      // Projects the visitor pinned to the Pinned section at the top of the
+      // dashboard.
+      const PINNED_PROJECTS_STORAGE_KEY = "pinnedProjects";
+
+      // A pin is keyed by namespace/job/project, never by the project name
+      // alone: the same repository can be tracked by several jobs.
+      const projectPinKey = (jobNamespace, jobName, projectName) =>
+        `${jobNamespace}/${jobName}/${projectName}`;
+
       const isJobCardExpanded = (toggledJobCardKeys, jobKey) => (
         toggledJobCardKeys.has(jobKey)
           ? !JOB_CARDS_EXPANDED_BY_DEFAULT
@@ -802,6 +811,35 @@
           });
         }, []);
 
+        // The projects the visitor pinned, keyed by namespace/job/project. Owned
+        // by App so the Pinned section and every job card share one source, and
+        // persisted to localStorage (per browser) like the rest of the UI state.
+        const [pinnedProjectKeys, setPinnedProjectKeys] = useState(() => {
+          try {
+            const stored = JSON.parse(localStorage.getItem(PINNED_PROJECTS_STORAGE_KEY) || '[]');
+            return new Set(Array.isArray(stored) ? stored : []);
+          } catch {
+            return new Set();
+          }
+        });
+
+        const persistPinnedProjectKeys = (keys) => {
+          try { localStorage.setItem(PINNED_PROJECTS_STORAGE_KEY, JSON.stringify([...keys])); } catch {}
+        };
+
+        const togglePinnedProject = useCallback((projectKey) => {
+          setPinnedProjectKeys((current) => {
+            const next = new Set(current);
+            if (next.has(projectKey)) {
+              next.delete(projectKey);
+            } else {
+              next.add(projectKey);
+            }
+            persistPinnedProjectKeys(next);
+            return next;
+          });
+        }, []);
+
         const filteredJobs = useMemo(() => {
           if (!selectedStatFilter) {
             return jobs;
@@ -866,6 +904,22 @@
         // The stat badges and the search box narrow every card's project list, but a
         // card cannot tell a filtered list from a short one — so App states it.
         const projectListIsFiltered = Boolean(selectedStatFilter) || searchTerm.trim() !== "";
+
+        // The projects the visitor pinned, resolved to the job they belong to,
+        // across every job. A pin whose project or job no longer exists is left
+        // out of the display (it stays in storage, harmlessly, until the browser
+        // data is cleared).
+        const pinnedProjects = useMemo(() => {
+          const result = [];
+          for (const job of jobs) {
+            for (const project of Array.isArray(job.projects) ? job.projects : []) {
+              if (pinnedProjectKeys.has(projectPinKey(job.namespace, job.name, project.name))) {
+                result.push({ job, project });
+              }
+            }
+          }
+          return result;
+        }, [jobs, pinnedProjectKeys]);
 
         const searchFilteredProjectCount = useMemo(() => {
           return searchFilteredJobs.reduce(
@@ -1897,6 +1951,13 @@
                 </div>
               )}
 
+              {!loading && (
+                <PinnedProjectsSection
+                  pinnedProjects={pinnedProjects}
+                  onTogglePinned={togglePinnedProject}
+                />
+              )}
+
               {(!loading || jobs.length > 0) && (
                 <div className="space-y-6">
                   {searchFilteredJobs.map((job, idx) => (
@@ -1907,6 +1968,8 @@
                       innerRef={(el) => { jobCardRefsRef.current[idx] = el; }}
                       focusedProjectName={focusedJobIndex === idx ? focusedProjectName : null}
                       onSortedProjectsChange={focusedJobIndex === idx ? setFocusedCardProjects : undefined}
+                      pinnedProjectKeys={pinnedProjectKeys}
+                      onTogglePinned={togglePinnedProject}
                       expanded={isJobCardExpanded(toggledJobCardKeys, jobStorageKey(job))}
                       onToggleExpanded={toggleJobCardExpansion}
                       onRunDiscovery={runDiscovery}
@@ -2548,6 +2611,188 @@
       const hasPendingResult = (project) =>
         !!project.renovateResultStatus && project.renovateResultStatus !== "done";
 
+      // The pin/unpin control shared by the project rows, the narrow-screen
+      // project cards and the Pinned section. A filled pin means "pinned"; the
+      // aria-label states the action ("Pin <project>" / "Unpin <project>") the
+      // click performs. data-no-tooltip opts the button out of the row's own
+      // "Last Run Duration" hint, so the two bubble tooltips never race.
+      function PinButton({ pinned, onToggle, name }) {
+        return (
+          <Tooltip content={pinned ? "Unpin this project" : "Pin this project to the top of the dashboard"}>
+            <button
+              type="button"
+              data-no-tooltip="true"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onToggle();
+              }}
+              aria-pressed={pinned}
+              aria-label={`${pinned ? "Unpin" : "Pin"} ${name}`}
+              className={`flex-shrink-0 p-1 rounded-md transition-colors ${
+                pinned
+                  ? "text-primary hover:text-primary-hover"
+                  : "text-gray-400 hover:text-primary"
+              } hover:bg-gray-100 dark:hover:bg-slate-700`}
+            >
+              <svg className="w-4 h-4" fill={pinned ? "currentColor" : "none"} stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L6.832 19.82a4.5 4.5 0 01-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 011.13-1.897L16.863 4.487zm0 0L19.5 7.125"
+                />
+              </svg>
+            </button>
+          </Tooltip>
+        );
+      }
+
+      // Read-only PR and issue counts for the Pinned section: pinned rows have no
+      // expandable detail row behind the badges, so the toggle buttons and
+      // chevrons the job cards use would be dead controls there.
+      function PinnedPRActivityCounts({ prActivity }) {
+        if (!prActivity) return <span className="text-gray-400 dark:text-slate-500 text-sm">-</span>;
+        const { automerged = 0, created = 0, updated = 0, needsApproval = 0, unchanged = 0 } = prActivity;
+        if (!automerged && !created && !updated && !needsApproval && !unchanged) {
+          return <span className="text-gray-400 dark:text-slate-500 text-sm">-</span>;
+        }
+        const badges = [];
+        if (automerged > 0) badges.push(
+          <span key="automerged" className={prActionBadgeClass("automerged")}>{automerged} automerged</span>
+        );
+        if (created > 0) badges.push(
+          <span key="created" className={prActionBadgeClass("created")}>{created} created</span>
+        );
+        if (updated > 0) badges.push(
+          <span key="updated" className={prActionBadgeClass("updated")}>{updated} updated</span>
+        );
+        if (needsApproval > 0) badges.push(
+          <span key="needs-approval" className={prActionBadgeClass("needs-approval")}>{needsApproval} needs approval</span>
+        );
+        if (unchanged > 0) badges.push(
+          <span key="unchanged" className={prActionBadgeClass("unchanged")}>{unchanged} unchanged</span>
+        );
+        return <div className="flex items-center gap-1.5 flex-wrap">{badges}</div>;
+      }
+
+      function PinnedIssuesCounts({ logIssues }) {
+        if (!logIssues || (logIssues.warnCount === 0 && logIssues.errorCount === 0 && !logIssues.abandonedCount)) {
+          return <span className="text-gray-400 dark:text-slate-500 text-sm">-</span>;
+        }
+        const badges = [];
+        if (logIssues.errorCount > 0) badges.push(
+          <span key="error" className={issueLevelBadgeClass(50)}>{logIssues.errorCount} error{logIssues.errorCount !== 1 ? "s" : ""}</span>
+        );
+        if (logIssues.warnCount > 0) badges.push(
+          <span key="warn" className={issueLevelBadgeClass(40)}>{logIssues.warnCount} warn{logIssues.warnCount !== 1 ? "s" : ""}</span>
+        );
+        if (logIssues.abandonedCount > 0) badges.push(
+          <AbandonedBadge key="abandoned" count={logIssues.abandonedCount} dependencies={logIssues.abandonedDependencies} />
+        );
+        return <div className="flex items-center gap-1.5 flex-wrap">{badges}</div>;
+      }
+
+      // The projects the visitor pinned, grouped above the job cards. Pins are per
+      // browser (localStorage), so a project stays here however its job card sorts
+      // or filters it. Each row names the job the project belongs to, because the
+      // same repository can be tracked by several RenovateJobs.
+      function PinnedProjectsSection({ pinnedProjects, onTogglePinned }) {
+        if (pinnedProjects.length === 0) return null;
+
+        return (
+          <section
+            aria-label="Pinned projects"
+            data-testid="pinned-section"
+            className="mb-6 rounded-lg border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-sm overflow-hidden"
+          >
+            <header className="flex items-center gap-2 px-3 sm:px-4 py-2.5 border-b border-gray-200 dark:border-slate-700 bg-gray-50 dark:bg-slate-900/50">
+              <svg className="w-4 h-4 text-primary flex-shrink-0" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path fillRule="evenodd" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L6.832 19.82a4.5 4.5 0 01-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 011.13-1.897L16.863 4.487zm0 0L19.5 7.125" clipRule="evenodd" />
+              </svg>
+              <h3 className="text-sm font-semibold text-gray-900 dark:text-slate-100">
+                Pinned
+              </h3>
+              <span className="text-xs text-gray-500 dark:text-slate-400">
+                {pinnedProjects.length} project{pinnedProjects.length === 1 ? "" : "s"} — bookmarked in this browser
+              </span>
+            </header>
+            <ul className="divide-y divide-gray-200 dark:divide-slate-700">
+              {pinnedProjects.map(({ job, project }) => {
+                const key = projectPinKey(job.namespace, job.name, project.name);
+                const dashboardUrl = buildDashboardUrl(job.platform, job.platformEndpoint, project.name);
+                const prUrl = buildPRUrl(job.platform, job.platformEndpoint, project.name);
+                return (
+                  <li
+                    key={key}
+                    className="flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-2.5 hover:bg-gray-50 dark:hover:bg-slate-700/50 transition-colors"
+                  >
+                    <PinButton pinned onToggle={() => onTogglePinned(key)} name={project.name} />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span data-testid="pinned-project-name" className="font-medium min-w-0 [overflow-wrap:anywhere] text-gray-900 dark:text-slate-100">
+                          {project.name}
+                        </span>
+                        <StatusBadge status={project.status} className="shrink-0" />
+                      </div>
+                      <p className="mt-0.5 text-xs text-gray-500 dark:text-slate-400 flex items-center gap-1.5 min-w-0">
+                        <ProviderLogo platform={job.platform} />
+                        <span className="font-mono truncate">{job.name} / {job.namespace}</span>
+                      </p>
+                    </div>
+                    <div className="hidden lg:flex items-start gap-6 min-w-0">
+                      <div className="min-w-0">
+                        <p className="mb-1 text-[0.688rem] font-semibold uppercase tracking-wide text-gray-400 dark:text-slate-500">Activity</p>
+                        <PinnedPRActivityCounts prActivity={project.prActivity} />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="mb-1 text-[0.688rem] font-semibold uppercase tracking-wide text-gray-400 dark:text-slate-500">Issues</p>
+                        <PinnedIssuesCounts logIssues={project.logIssues} />
+                      </div>
+                    </div>
+                    {project.lastTransition && (
+                      <span className="hidden sm:inline text-sm text-gray-600 dark:text-slate-300 shrink-0">
+                        {formatTimeAgo(project.lastTransition)}
+                      </span>
+                    )}
+                    <div className="flex items-center shrink-0">
+                      {dashboardUrl && (
+                        <a
+                          href={dashboardUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="p-1 rounded-md text-primary hover:text-primary-hover hover:bg-gray-100 dark:hover:bg-slate-700 transition-colors"
+                          aria-label={`View Dependency Dashboard for ${project.name}`}
+                          title="Dependency Dashboard"
+                        >
+                          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" />
+                          </svg>
+                        </a>
+                      )}
+                      {prUrl && (
+                        <a
+                          href={prUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="p-1 rounded-md text-primary hover:text-primary-hover hover:bg-gray-100 dark:hover:bg-slate-700 transition-colors"
+                          aria-label={`View open PRs/MRs for ${project.name}`}
+                          title="Open PRs/MRs"
+                        >
+                          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+                          </svg>
+                        </a>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        );
+      }
+
       // ProjectRow and ProjectCard are declared here, at the top level, and
       // memoized. Declared inside JobCard's render they were a new component
       // type on every render, so React tore down and rebuilt every row each
@@ -2573,6 +2818,8 @@
         canCancel,
         canViewLogs,
         actionHint,
+        pinned,
+        onTogglePinned,
       }) {
         const pending = hasPendingResult(project);
         const dashboardUrl = buildDashboardUrl(platform, platformEndpoint, project.name);
@@ -2585,11 +2832,18 @@
             >
               <td className="px-3 xl:px-6 py-3">
                 <div className="flex items-center gap-2 w-full justify-between">
-                  <span
-                    data-testid="project-name"
-                    className={`font-medium min-w-0 [overflow-wrap:anywhere] ${pending ? "text-gray-500 dark:text-slate-400" : "text-gray-900 dark:text-slate-100"}`}
-                  >
-                    {project.name}
+                  <span className="flex items-center gap-1 min-w-0">
+                    <PinButton
+                      pinned={pinned}
+                      name={project.name}
+                      onToggle={() => onTogglePinned(project.name)}
+                    />
+                    <span
+                      data-testid="project-name"
+                      className={`font-medium min-w-0 [overflow-wrap:anywhere] ${pending ? "text-gray-500 dark:text-slate-400" : "text-gray-900 dark:text-slate-100"}`}
+                    >
+                      {project.name}
+                    </span>
                   </span>
                   {pending && (
                     <span className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap shrink-0 bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-400 ring-1 ring-amber-300 dark:ring-amber-700">
@@ -2715,6 +2969,8 @@
         canCancel,
         canViewLogs,
         actionHint,
+        pinned,
+        onTogglePinned,
       }) {
         const pending = hasPendingResult(project);
         const dashboardUrl = buildDashboardUrl(platform, platformEndpoint, project.name);
@@ -2742,7 +2998,14 @@
                   </p>
                 )}
               </div>
-              <StatusBadge status={project.status} className="shrink-0" />
+              <div className="flex items-center gap-1.5 shrink-0">
+                <PinButton
+                  pinned={pinned}
+                  name={project.name}
+                  onToggle={() => onTogglePinned(project.name)}
+                />
+                <StatusBadge status={project.status} className="shrink-0" />
+              </div>
             </div>
             {/* PR Activity section */}
             {project.prActivity?.prs?.length > 0 && (
@@ -2850,7 +3113,7 @@
         );
       });
 
-      function JobCard({ job, expanded, focused, innerRef, focusedProjectName, onSortedProjectsChange, onToggleExpanded, onRunDiscovery, onToggleSuspend, onTriggerRenovate, onOpenDebugRun, onTriggerAllRenovate, onCancelRenovate, projectListIsFiltered, authInfo }) {
+      function JobCard({ job, expanded, focused, innerRef, focusedProjectName, onSortedProjectsChange, onToggleExpanded, onRunDiscovery, onToggleSuspend, onTriggerRenovate, onOpenDebugRun, onTriggerAllRenovate, onCancelRenovate, projectListIsFiltered, authInfo, pinnedProjectKeys, onTogglePinned }) {
         const [sortConfig, setSortConfig] = useState({
           key: "status",
           direction: "asc",
@@ -2987,7 +3250,7 @@
         // re-renders when its own project does.
         const latestHandlersRef = useRef(null);
         useLayoutEffect(() => {
-          latestHandlersRef.current = { job, onTriggerRenovate, onOpenDebugRun, onCancelRenovate };
+          latestHandlersRef.current = { job, onTriggerRenovate, onOpenDebugRun, onCancelRenovate, onTogglePinned };
         });
         const triggerProject = useCallback((project, executionOptions) => {
           const { job, onTriggerRenovate } = latestHandlersRef.current;
@@ -3000,6 +3263,12 @@
         const cancelProject = useCallback((project) => {
           const { job, onCancelRenovate } = latestHandlersRef.current;
           onCancelRenovate(job, project);
+        }, []);
+        // The pin toggle is per project; this wrapper stays stable across renders,
+        // so a memoized row only re-renders when its own `pinned` flag changes.
+        const toggleProjectPin = useCallback((projectName) => {
+          const { job, onTogglePinned } = latestHandlersRef.current;
+          onTogglePinned(projectPinKey(job.namespace, job.name, projectName));
         }, []);
 
         // One layout at a time: the table and the narrow-screen cards used to be
@@ -3643,6 +3912,8 @@
                                 canCancel={canCancel}
                                 canViewLogs={canViewLogs}
                                 actionHint={actionHint}
+                                pinned={pinnedProjectKeys.has(projectPinKey(job.namespace, job.name, project.name))}
+                                onTogglePinned={toggleProjectPin}
                               />
                             ))}
                             {virtualRows.enabled && (
@@ -3693,6 +3964,8 @@
                             canCancel={canCancel}
                             canViewLogs={canViewLogs}
                             actionHint={actionHint}
+                            pinned={pinnedProjectKeys.has(projectPinKey(job.namespace, job.name, project.name))}
+                            onTogglePinned={toggleProjectPin}
                           />
                         ))}
                         {virtualRows.enabled && (
