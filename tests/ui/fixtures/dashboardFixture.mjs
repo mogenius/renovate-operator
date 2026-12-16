@@ -132,7 +132,7 @@ class DashboardPage {
   }
 
   get searchInput() {
-    return this.page.getByLabel("Search projects by name");
+    return this.page.locator("#project-search");
   }
 
   /** The bar holding the stat badges, the search box and the bulk controls. */
