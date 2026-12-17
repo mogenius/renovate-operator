@@ -318,7 +318,17 @@
             "sessionSecretKey": { "type": "string" },
             "redirectUrl": { "type": "string" },
             "redirectScheme": { "$ref": "#/$defs/scheme" },
-            "orgGroups": { "type": "boolean" }
+            "orgGroups": { "type": "boolean" },
+            "url": {
+              "description": "web URL of the GitHub instance, e.g. https://github.example.com for GitHub Enterprise Server; empty means github.com",
+              "type": "string",
+              "pattern": "^(https://.+)?$"
+            },
+            "apiUrl": {
+              "description": "GitHub REST API base URL; derived from url when empty",
+              "type": "string",
+              "pattern": "^(https://.+)?$"
+            }
           }
         }
       }

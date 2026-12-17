@@ -218,6 +218,14 @@ spec:
             {{- end }}
             - name: GITHUB_ORG_GROUPS
               value: {{ .Values.auth.github.orgGroups | default false | quote }}
+            {{- if .Values.auth.github.url }}
+            - name: GITHUB_URL
+              value: {{ .Values.auth.github.url | quote }}
+            {{- end }}
+            {{- if .Values.auth.github.apiUrl }}
+            - name: GITHUB_API_URL
+              value: {{ .Values.auth.github.apiUrl | quote }}
+            {{- end }}
             {{- end }}
             {{- $ekv := .Values.externalKeyValueStore }}
             {{- if or $ekv.host $ekv.existingSecret.name }}

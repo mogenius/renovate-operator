@@ -174,6 +174,8 @@ func initAuth(valkeyConf kvstore.ValkeyConfig) authSetup {
 			ClientSecret:    githubClientSecret,
 			RedirectURL:     config.GetValue("GITHUB_REDIRECT_URL"),
 			OrgGroups:       config.GetValue("GITHUB_ORG_GROUPS") == "true",
+			BaseURL:         config.GetValue("GITHUB_URL"),
+			APIURL:          config.GetValue("GITHUB_API_URL"),
 			SessionDuration: sessionDuration,
 		}, cookieKey, ctrl.Log.WithName("github-oauth"), sessionStore)
 		assert.NoError(ghErr, "failed to initialize GitHub OAuth provider")
@@ -465,6 +467,14 @@ func main() {
 			Key:      "GITHUB_ORG_GROUPS",
 			Optional: true,
 			Default:  "false",
+		},
+		{
+			Key:      "GITHUB_URL",
+			Optional: true,
+		},
+		{
+			Key:      "GITHUB_API_URL",
+			Optional: true,
 		},
 		{
 			Key:      "AUTHORIZATION_DEFAULT_READER_GROUPS",

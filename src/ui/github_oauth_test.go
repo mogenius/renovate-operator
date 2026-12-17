@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/go-logr/logr"
+	"golang.org/x/oauth2/github"
 )
 
 func TestNextPageURL(t *testing.T) {
@@ -76,6 +77,7 @@ func newTestGitHubOAuth(t *testing.T, handler http.Handler) (*GitHubOAuth, *http
 	return &GitHubOAuth{
 		logger:     logr.Discard(),
 		httpClient: srv.Client(),
+		apiBaseURL: srv.URL,
 	}, srv
 }
 
@@ -155,11 +157,10 @@ func TestFetchAllPagesStopsAtPageLimit(t *testing.T) {
 // membership lookup must not produce a partial group list: the caller refuses to
 // create a session, rather than minting one that quietly lacks access.
 func TestFetchGitHubGroupsFailsInsteadOfDowngrading(t *testing.T) {
-	// fetchGitHubGroups builds absolute api.github.com URLs, so the interception
-	// has to happen at the transport rather than by pointing it at a test server.
 	provider := &GitHubOAuth{
 		logger:     logr.Discard(),
 		httpClient: &http.Client{Transport: forbiddenTransport{}},
+		apiBaseURL: "https://api.github.com",
 	}
 
 	groups, err := provider.fetchGitHubGroups("token")
@@ -182,4 +183,114 @@ func (forbiddenTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		Header:     make(http.Header),
 		Request:    r,
 	}, nil
+}
+
+func TestResolveGitHubEndpoints(t *testing.T) {
+	tests := []struct {
+		name      string
+		baseURL   string
+		apiURL    string
+		wantAuth  string
+		wantToken string
+		wantAPI   string
+		wantErr   bool
+	}{
+		{
+			name:      "empty defaults to github.com",
+			wantAuth:  github.Endpoint.AuthURL,
+			wantToken: github.Endpoint.TokenURL,
+			wantAPI:   "https://api.github.com",
+		},
+		{
+			name:      "explicit github.com",
+			baseURL:   "https://github.com/",
+			wantAuth:  github.Endpoint.AuthURL,
+			wantToken: github.Endpoint.TokenURL,
+			wantAPI:   "https://api.github.com",
+		},
+		{
+			name:      "enterprise server derives /api/v3",
+			baseURL:   "https://github.example.com/",
+			wantAuth:  "https://github.example.com/login/oauth/authorize",
+			wantToken: "https://github.example.com/login/oauth/access_token",
+			wantAPI:   "https://github.example.com/api/v3",
+		},
+		{
+			name:      "api override for GHE.com",
+			baseURL:   "https://acme.ghe.com",
+			apiURL:    "https://api.acme.ghe.com/",
+			wantAuth:  "https://acme.ghe.com/login/oauth/authorize",
+			wantToken: "https://acme.ghe.com/login/oauth/access_token",
+			wantAPI:   "https://api.acme.ghe.com",
+		},
+		{name: "http base rejected", baseURL: "http://github.example.com", wantErr: true},
+		{name: "relative base rejected", baseURL: "github.example.com", wantErr: true},
+		{name: "query rejected", baseURL: "https://github.example.com/?x=1", wantErr: true},
+		{name: "credentials rejected", baseURL: "https://u:p@github.example.com", wantErr: true},
+		{name: "http api rejected", baseURL: "https://github.example.com", apiURL: "http://github.example.com/api/v3", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			endpoint, api, err := resolveGitHubEndpoints(tt.baseURL, tt.apiURL)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("expected an error, got %+v and %q", endpoint, api)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if endpoint.AuthURL != tt.wantAuth || endpoint.TokenURL != tt.wantToken {
+				t.Errorf("endpoint = %s / %s, want %s / %s", endpoint.AuthURL, endpoint.TokenURL, tt.wantAuth, tt.wantToken)
+			}
+			if api != tt.wantAPI {
+				t.Errorf("api = %q, want %q", api, tt.wantAPI)
+			}
+		})
+	}
+}
+
+// TestGitHubOAuthCallsConfiguredAPI pins that every REST call goes to the
+// configured API base, so nothing still reaches api.github.com on GHES.
+func TestGitHubOAuthCallsConfiguredAPI(t *testing.T) {
+	var paths []string
+	provider, srv := newTestGitHubOAuth(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.Method+" "+r.URL.Path)
+		switch r.URL.Path {
+		case "/api/v3/user":
+			_, _ = w.Write([]byte(`{"login":"octocat","name":"","email":""}`))
+		case "/api/v3/user/emails":
+			_, _ = w.Write([]byte(`[{"email":"octo@example.com","primary":true,"verified":true}]`))
+		case "/api/v3/user/orgs":
+			_, _ = w.Write([]byte(`[{"login":"acme"}]`))
+		case "/api/v3/user/teams":
+			_, _ = w.Write([]byte(`[{"slug":"devs","organization":{"login":"acme"}}]`))
+		case "/api/v3/applications/client-id/token":
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	provider.apiBaseURL = srv.URL + "/api/v3"
+	provider.oauth2Config.ClientID = "client-id"
+
+	if _, _, _, err := provider.fetchGitHubUser("token"); err != nil {
+		t.Fatalf("fetchGitHubUser: %v", err)
+	}
+	if _, err := provider.fetchGitHubGroups("token"); err != nil {
+		t.Fatalf("fetchGitHubGroups: %v", err)
+	}
+	provider.revokeGitHubToken("token")
+
+	want := []string{
+		"GET /api/v3/user",
+		"GET /api/v3/user/emails",
+		"GET /api/v3/user/orgs",
+		"GET /api/v3/user/teams",
+		"DELETE /api/v3/applications/client-id/token",
+	}
+	if !slices.Equal(paths, want) {
+		t.Errorf("requests = %v, want %v", paths, want)
+	}
 }

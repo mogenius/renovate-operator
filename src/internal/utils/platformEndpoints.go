@@ -6,6 +6,19 @@ import (
 	api "renovate-operator/api/v1alpha1"
 )
 
+// GitHubComWebURL is the web URL of github.com.
+const GitHubComWebURL = "https://github.com"
+
+// GitHubAPIURL returns the REST API base for a GitHub web URL given without a
+// trailing slash: api.github.com for github.com, and <webURL>/api/v3 for a
+// GitHub Enterprise Server instance.
+func GitHubAPIURL(webURL string) string {
+	if webURL == GitHubComWebURL {
+		return "https://api.github.com"
+	}
+	return webURL + "/api/v3"
+}
+
 func GetPlatformAndEndpoint(provider *api.RenovateProvider) (string, string) {
 	if provider == nil {
 		return "", ""
