@@ -125,3 +125,21 @@ func TestCreateGithubAppTokenRequestsEveryPermissionOfTheApp(t *testing.T) {
 		t.Errorf("a RenovateJob's own token must not be scoped down, got body %q", gotBody)
 	}
 }
+
+func TestHostRulesConfigWithoutDropsOnlyTheRuleOfTheAccount(t *testing.T) {
+	config, err := BuildHostRulesConfig("https://api.github.com", []InstallationToken{
+		{Account: "org-a", Token: "ghs_a"},
+		{Account: "presets", Token: "ghs_p"},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	data, err := HostRulesConfigWithout("https://api.github.com/", config, "org-a")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	tokens := HostRulesConfigTokens("https://api.github.com", data, []string{"org-a", "presets"})
+	if _, ok := tokens["org-a"]; ok || tokens["presets"] != "ghs_p" || len(tokens) != 1 {
+		t.Fatalf("expected only the presets rule, got %v", tokens)
+	}
+}

@@ -81,3 +81,14 @@ func TestJobDefinitions_HostRulesKeepUserHostRulesEnv(t *testing.T) {
 		t.Error("the shared hostRules must be mounted next to the user's RENOVATE_HOST_RULES")
 	}
 }
+
+func TestJobDefinitions_HostRulesOfInstallationJobLeaveOutItsOwnRule(t *testing.T) {
+	job := hostRulesJob("club-github-app-host-rules-1234")
+	job.Labels = map[string]string{api.LabelInstallationID: "42"}
+
+	vol := find(newRenovateJob(job, "org/repo").Spec.Template.Spec.Volumes, byName[corev1.Volume](hostRulesVolumeName))
+
+	if vol == nil || len(vol.Secret.Items) != 1 || vol.Secret.Items[0].Key != github.InstallationHostRulesConfigKey("42") || vol.Secret.Items[0].Path != github.HostRulesConfigFileKey {
+		t.Fatalf("expected the installation's config projected to %s, got %+v", github.HostRulesConfigFileKey, vol)
+	}
+}

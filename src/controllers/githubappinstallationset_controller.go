@@ -137,7 +137,7 @@ func (r *GitHubAppInstallationSetReconciler) Reconcile(ctx context.Context, req 
 
 	var failures []string
 	// Before the RenovateJobs, so their pods find the Secret they mount.
-	if err := r.ensureHostRules(ctx, set, creds, listed); err != nil {
+	if err := r.ensureHostRules(ctx, set, creds, listed, installations); err != nil {
 		failures = append(failures, err.Error())
 	}
 
