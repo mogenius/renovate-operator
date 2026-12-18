@@ -53,3 +53,7 @@ The cache forwarded to executor jobs (Valkey or `s3.cachePrefix`) is written and
 ## Metrics and traces
 
 Metric labels and span attributes carry namespace, RenovateJob and project names, where project names are repository paths (see [Repository paths](#repository-paths)). Their retention is set by your metrics and tracing backends.
+
+## Dashboard pins
+
+Pinning a project to the dashboard's **Pinned** section stores its key — namespace, RenovateJob name and repository path — in the browser's `localStorage` (`pinnedProjects`), alongside the other client-side UI preferences. It never leaves the browser, is not sent to the operator, and is cleared with the browser's site data.
