@@ -56,7 +56,7 @@ jobs:
         run: |
           cd src
           go mod download
-          go test ./... -v
+          go test -tags integration ./... -v
 
   lint:
     needs: [build]
