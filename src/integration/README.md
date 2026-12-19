@@ -41,7 +41,7 @@ cd src && go test -tags integration -count=1 -v ./integration/...
 ```
 
 The test is behind a `//go:build integration` tag, so it is excluded from `just test-unit` and only
-runs when `-tags integration` is passed.
+runs when `-tags integration` is passed, as CI does.
 
 ## Signing key
 
