@@ -435,3 +435,43 @@ func TestRunWebhookSyncRegularSyncFailsOpen(t *testing.T) {
 		t.Fatalf("expected the failure to be reported per project, got %v", failed)
 	}
 }
+
+// A discovery of a live job creates the missing hook and removes only the
+// dropped project's. One of a job being deleted creates none and removes them
+// all.
+func TestSyncWebhooksOfADeletingJobOnlyRemovesHooks(t *testing.T) {
+	for name, tt := range map[string]struct {
+		deleting bool
+		want     string
+	}{
+		"live job":          {false, "created [org/unhooked], deleted [org/gone]"},
+		"job being deleted": {true, "created [], deleted [org/gone org/hooked]"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			provider := &recordingProvider{}
+			mgr, job, _ := refreshManager(t, provider, map[string]string{"org/hooked": "", "org/unhooked": ""})
+			delete(provider.hooks, "org/unhooked")
+			provider.hooks["org/gone"] = []gitProviderClients.Webhook{{ID: "gone", URL: refreshDeliveryURL, Active: true, EventsUpToDate: true}}
+			job.Finalizers = []string{api.FinalizerWebhookCleanup}
+			if err := mgr.client.Create(context.Background(), job); err != nil {
+				t.Fatalf("failed to create job: %v", err)
+			}
+			if tt.deleting {
+				if err := mgr.client.Delete(context.Background(), job); err != nil {
+					t.Fatalf("failed to delete job: %v", err)
+				}
+			}
+
+			jobID := RenovateJobIdentifier{Name: job.Name, Namespace: job.Namespace}
+			if err := mgr.SyncWebhooks(context.Background(), jobID, []string{"org/gone"}); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+
+			slices.Sort(provider.created)
+			slices.Sort(provider.deleted)
+			if got := fmt.Sprintf("created %v, deleted %v", provider.created, provider.deleted); got != tt.want {
+				t.Errorf("%s, want %s", got, tt.want)
+			}
+		})
+	}
+}
