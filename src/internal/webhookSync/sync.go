@@ -15,9 +15,11 @@ rather than duplicated.
 package webhookSync
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 
@@ -115,10 +117,32 @@ func identityOf(rawURL string) (hookIdentity, error) {
 	}, nil
 }
 
+// operatorHooks lists the project's hooks that have the identity of
+// webhookURL.
+func operatorHooks(ctx context.Context, client gitProviderClients.GitProviderClient, webhookURL, project string) ([]gitProviderClients.Webhook, error) {
+	wanted, err := identityOf(webhookURL)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse webhook URL: %w", err)
+	}
+	hooks, err := client.ListRepoWebhooks(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	var ours []gitProviderClients.Webhook
+	for _, hook := range hooks {
+		if found, err := identityOf(hook.URL); err == nil && found == wanted {
+			ours = append(ours, hook)
+		}
+	}
+	return ours, nil
+}
+
 // ensureWebhook makes sure the operator's hook exists on the project with the
 // desired configuration. An existing hook of ours whose delivery URL, event
 // subscription or active state drifted is updated in place. The auth token is
-// write-only on every platform and cannot be drift-checked.
+// write-only on every platform and cannot be drift-checked. If the project has
+// several hooks of ours, the one with the lowest ID is kept and rewritten, and
+// the others are deleted.
 func ensureWebhook(ctx context.Context, logger logr.Logger, client gitProviderClients.GitProviderClient, opts Options, project string) error {
 	desired := gitProviderClients.CreateWebhookOptions{
 		URL:       opts.WebhookURL,
@@ -126,22 +150,28 @@ func ensureWebhook(ctx context.Context, logger logr.Logger, client gitProviderCl
 		Active:    true,
 	}
 
-	wanted, err := identityOf(opts.WebhookURL)
-	if err != nil {
-		return fmt.Errorf("failed to parse webhook URL: %w", err)
-	}
-
-	hooks, err := client.ListRepoWebhooks(ctx, project)
+	ours, err := operatorHooks(ctx, client, opts.WebhookURL, project)
 	if err != nil {
 		return err
 	}
-	for _, hook := range hooks {
-		if found, err := identityOf(hook.URL); err != nil || found != wanted {
-			continue
+	if len(ours) == 0 {
+		hook, err := client.CreateRepoWebhook(ctx, project, desired)
+		if err != nil {
+			return err
 		}
-		if hook.URL == opts.WebhookURL && hook.Active && hook.EventsUpToDate && !opts.ForceAuthToken {
-			return nil
-		}
+		logger.Info("created webhook on repo", "repo", project, "hookID", hook.ID)
+		return nil
+	}
+
+	// Every run keeps the same hook, so two runs at once never delete both.
+	slices.SortFunc(ours, func(a, b gitProviderClients.Webhook) int {
+		return cmp.Or(cmp.Compare(len(a.ID), len(b.ID)), strings.Compare(a.ID, b.ID))
+	})
+	hook := ours[0]
+	// A duplicate may hold the newer auth token, so the kept hook is rewritten
+	// before the duplicates go.
+	duplicates := len(ours) > 1
+	if hook.URL != opts.WebhookURL || !hook.Active || !hook.EventsUpToDate || opts.ForceAuthToken || duplicates {
 		if _, err := client.UpdateRepoWebhook(ctx, project, hook.ID, desired); err != nil {
 			return err
 		}
@@ -150,48 +180,44 @@ func ensureWebhook(ctx context.Context, logger logr.Logger, client gitProviderCl
 			logger.Info("updated webhook whose delivery URL changed", "repo", project, "hookID", hook.ID, "from", hook.URL, "to", opts.WebhookURL)
 		case !hook.Active || !hook.EventsUpToDate:
 			logger.Info("updated webhook whose configuration drifted", "repo", project, "hookID", hook.ID)
-		default:
-			// Nothing drifted, so this was a forced auth-token push.
+		case opts.ForceAuthToken:
 			logger.Info("updated webhook auth token", "repo", project, "hookID", hook.ID)
+		default:
+			logger.Info("updated the webhook kept of several", "repo", project, "hookID", hook.ID)
 		}
-		return nil
 	}
 
-	hook, err := client.CreateRepoWebhook(ctx, project, desired)
-	if err != nil {
-		return err
+	// After the update, so a failed update never leaves the project without a
+	// working hook. A failed delete is only logged: the next discovery retries
+	// it, and failing the ensure would repeat a forced auth-token push that
+	// the kept hook already got.
+	for _, duplicate := range ours[1:] {
+		if err := client.DeleteRepoWebhook(ctx, project, duplicate.ID); err != nil {
+			logger.Error(err, "failed to remove duplicate webhook, retrying on the next discovery", "repo", project, "hookID", duplicate.ID)
+			continue
+		}
+		logger.Info("removed duplicate webhook", "repo", project, "hookID", duplicate.ID)
 	}
-	logger.Info("created webhook on repo", "repo", project, "hookID", hook.ID)
 	return nil
 }
 
-// removeWebhook deletes the operator's hook from the project, if present. It
-// matches the same identity as ensureWebhook, so a hook left behind under an
-// earlier base URL is cleaned up rather than orphaned.
+// removeWebhook deletes the operator's hooks from the project, duplicates
+// included. It matches the same identity as ensureWebhook, so a hook left
+// behind under an earlier base URL is cleaned up rather than orphaned.
 func removeWebhook(ctx context.Context, logger logr.Logger, client gitProviderClients.GitProviderClient, webhookURL, project string) {
-	wanted, err := identityOf(webhookURL)
-	if err != nil {
-		logger.Error(err, "failed to parse webhook URL, skipping removal", "repo", project)
-		return
-	}
-
-	hooks, err := client.ListRepoWebhooks(ctx, project)
+	ours, err := operatorHooks(ctx, client, webhookURL, project)
 	if err != nil {
 		// The repo may already be gone together with its hooks; anything else
 		// leaves the hook orphaned (harmless: its deliveries are rejected).
-		logger.Error(err, "failed to list webhooks for removal, the operator's hook may remain orphaned", "repo", project)
+		logger.Error(err, "failed to find the operator's webhooks for removal, they may remain orphaned", "repo", project)
 		return
 	}
 
-	for _, hook := range hooks {
-		if found, err := identityOf(hook.URL); err != nil || found != wanted {
-			continue
-		}
+	for _, hook := range ours {
 		if err := client.DeleteRepoWebhook(ctx, project, hook.ID); err != nil {
 			logger.Error(err, "failed to remove webhook, it remains orphaned", "repo", project, "hookID", hook.ID)
-			return
+			continue
 		}
 		logger.Info("removed webhook from repo", "repo", project, "hookID", hook.ID)
-		return
 	}
 }
