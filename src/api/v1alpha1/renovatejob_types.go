@@ -98,8 +98,12 @@ type RenovateJobSpec struct {
 	ExtraVolumeMounts []corev1.VolumeMount `json:"extraVolumeMounts,omitempty"`
 	// Init containers to run before the main renovate container in discovery and executor pods.
 	// privileged and allowPrivilegeEscalation are rejected: both hand the pod a route off the node.
+	// Names must be unique and must not be renovate or discovery, the main containers' names.
 	// +optional
+	// +listType=map
+	// +listMapKey=name
 	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:XValidation:rule="self.all(c, c.name != 'renovate' && c.name != 'discovery')",message="initContainers must not be named renovate or discovery"
 	// +kubebuilder:validation:XValidation:rule="self.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged)",message="privileged initContainers are not allowed on RenovateJob pods"
 	// +kubebuilder:validation:XValidation:rule="self.all(c, !has(c.securityContext) || !has(c.securityContext.allowPrivilegeEscalation) || !c.securityContext.allowPrivilegeEscalation)",message="allowPrivilegeEscalation is not allowed on RenovateJob initContainers"
 	InitContainers []corev1.Container `json:"initContainers,omitempty"`

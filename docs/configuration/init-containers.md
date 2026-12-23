@@ -6,7 +6,7 @@ The Renovate Operator allows you to define `spec.initContainers` on `RenovateJob
 
 - **Applies to both discovery and executor Jobs:** Both discovery pods (`discovery` container) and per-project execution pods (`renovate` container) run the configured `initContainers`.
 - **Self-contained:** `spec.extraVolumeMounts`, `spec.extraEnv`, `spec.extraEnvFrom`, `spec.secretRef`, and `spec.githubAppReference` are **not** automatically injected into init containers. Declare any `volumeMounts`, `env`, or `envFrom` on the init container itself (referencing `spec.extraVolumes` or `tmp`).
-- **Reserved names:** Do not name an init container `discovery` or `renovate` (those names are used by the main containers).
+- **Reserved names:** Init container names must be unique and must not be `discovery` or `renovate` (the main containers' names); the CRD rejects both.
 - **Templates & limits:** Capped at 64 entries. Setting `initContainers` on a `RenovateJob` replaces the template's list; see [Shared Templates](shared-templates.md).
 
 ## Examples
