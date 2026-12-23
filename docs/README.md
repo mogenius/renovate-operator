@@ -54,6 +54,7 @@ Triggering Renovate runs on repository events.
 | [Gitea](./webhooks/gitea.md)                 |                                                     |
 | [Forgejo](./webhooks/forgejo.md)             |                                                     |
 | [Bitbucket](./webhooks/bitbucket.md)         |                                                     |
+| [Harbor](./webhooks/harbor.md)               | Registry pushes, filtered by repository             |
 
 ## Operations
 

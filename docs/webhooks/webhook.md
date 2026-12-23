@@ -157,12 +157,12 @@ curl -X POST \
 
 ## Job resolution
 
-All webhook endpoints (`/schedule`, `/github`, `/gitlab`, `/forgejo`, `/gitea`) use the same resolution logic to find the target RenovateJob:
+All webhook endpoints (`/schedule`, `/harbor`, `/github`, `/gitlab`, `/forgejo`, `/gitea`, `/bitbucket`) use the same resolution logic to find the target RenovateJob:
 
 1. List all RenovateJobs with `webhook.enabled: true`.
 2. For the platform endpoints (`/github`, `/gitlab`, `/forgejo`, `/gitea`, `/bitbucket`), keep only
    jobs whose `spec.provider.name` (possibly inherited from a template) is that platform.
-   `/schedule` does not apply this filter.
+   `/schedule` and `/harbor` do not apply this filter.
 3. Filter by `namespace` and `job` query parameters if provided.
 4. Filter to jobs that have the incoming project in their discovered project list.
 5. If authentication is enabled on a job, validate the request credential against it.
