@@ -467,14 +467,17 @@ func (r *renovateJobManager) SyncWebhooks(ctx context.Context, job RenovateJobId
 	if webhook == nil || webhook.Sync == nil {
 		return nil
 	}
-	syncEnabled := webhook.Enabled && webhook.Sync.Enabled
+	// A job being deleted keeps no hooks: its cleanup may already have run, and
+	// nothing would remove a hook created after it. Like a job with webhook
+	// sync turned off, it only has hooks removed.
+	keepHooks := webhook.Enabled && webhook.Sync.Enabled && renovateJob.DeletionTimestamp.IsZero()
 
 	current := make([]string, 0, len(projectList.Items))
 	for _, p := range projectList.Items {
 		current = append(current, p.Spec.Project)
 	}
 	var desired, removed []string
-	if syncEnabled {
+	if keepHooks {
 		desired = current
 		removed = removedProjects
 	} else {

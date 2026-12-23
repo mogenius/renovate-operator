@@ -3,6 +3,7 @@ package webhookSync
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 
@@ -22,6 +23,8 @@ type fakeClient struct {
 	createErr map[string]error
 	updateErr map[string]error
 	deleteErr map[string]error
+	// deleteErrForHook fails DeleteRepoWebhook for the given hook ID.
+	deleteErrForHook map[string]error
 
 	created []string
 	updated []string
@@ -84,6 +87,9 @@ func (f *fakeClient) DeleteRepoWebhook(ctx context.Context, project string, hook
 	if err := f.deleteErr[project]; err != nil {
 		return err
 	}
+	if err := f.deleteErrForHook[hookID]; err != nil {
+		return err
+	}
 	hooks := f.hooks[project]
 	for i, hook := range hooks {
 		if hook.ID == hookID {
@@ -96,6 +102,10 @@ func (f *fakeClient) DeleteRepoWebhook(ctx context.Context, project string, hook
 }
 
 var testOpts = Options{WebhookURL: "https://operator.example.com/webhook/v1/forgejo?job=a&namespace=b"}
+
+// hookURLUnderOldBaseURL has the operator's identity for job a in namespace b,
+// under an earlier base URL.
+const hookURLUnderOldBaseURL = "https://old.example.com/webhook/v1/forgejo?job=a&namespace=b"
 
 func TestSyncCreatesMissingWebhooks(t *testing.T) {
 	client := newFakeClient()
@@ -220,7 +230,7 @@ func TestSyncMigratesHookWrittenUnderAnotherBaseURL(t *testing.T) {
 	client := newFakeClient()
 	// healthy hook of ours, but written before the base URL changed
 	client.hooks["org/a"] = []gitProviderClients.Webhook{
-		{ID: "7", URL: "https://old.example.com/webhook/v1/forgejo?job=a&namespace=b", Active: true, EventsUpToDate: true},
+		{ID: "7", URL: hookURLUnderOldBaseURL, Active: true, EventsUpToDate: true},
 	}
 
 	_ = Sync(context.Background(), logr.Discard(), client, testOpts, []string{"org/a"}, nil)
@@ -287,7 +297,7 @@ func TestSyncRemovalIgnoresHooksOfOtherJobs(t *testing.T) {
 func TestSyncRemovesHookWrittenUnderAnotherBaseURL(t *testing.T) {
 	client := newFakeClient()
 	client.hooks["org/old"] = []gitProviderClients.Webhook{
-		{ID: "3", URL: "https://old.example.com/webhook/v1/forgejo?job=a&namespace=b"},
+		{ID: "3", URL: hookURLUnderOldBaseURL},
 	}
 
 	_ = Sync(context.Background(), logr.Discard(), client, testOpts, nil, []string{"org/old"})
@@ -344,10 +354,14 @@ func TestSyncContinuesAfterEnsureFailure(t *testing.T) {
 	client := newFakeClient()
 	client.listErr = map[string]error{"org/a": fmt.Errorf("boom")}
 
-	_ = Sync(context.Background(), logr.Discard(), client, testOpts, []string{"org/a", "org/b"}, nil)
+	failed := Sync(context.Background(), logr.Discard(), client, testOpts, []string{"org/a", "org/b"}, nil)
 
-	if len(client.hooks["org/b"]) != 1 {
-		t.Error("expected org/b to be ensured despite org/a failing")
+	if got := fmt.Sprint(failed); got != "map[org/a:boom]" {
+		t.Errorf("failed = %s, want map[org/a:boom]", got)
+	}
+	// Without the list, org/a's hooks are unknown, so none is created there.
+	if !slices.Equal(client.created, []string{"org/b"}) {
+		t.Errorf("created = %v, want [org/b]", client.created)
 	}
 }
 
@@ -361,5 +375,128 @@ func TestSyncRemovalFailureDoesNotPanic(t *testing.T) {
 
 	if len(client.hooks["org/old"]) != 1 {
 		t.Error("expected hook to remain when deletion fails")
+	}
+}
+
+// Without the duplicate cleanup, a second hook of ours, from two operations
+// that each created one, would stay and deliver every event twice. Every run
+// keeps the hook with the lowest ID, whatever order the platform lists them
+// in, and rewrites it, as a duplicate may hold the newer auth token. That
+// holds for a forced auth-token push too.
+func TestSyncDeletesDuplicateHooksKeepingTheLowestID(t *testing.T) {
+	for name, force := range map[string]bool{"discovery": false, "forced auth-token push": true} {
+		t.Run(name, func(t *testing.T) {
+			client := newFakeClient()
+			client.hooks["org/a"] = []gitProviderClients.Webhook{
+				{ID: "10", URL: hookURLUnderOldBaseURL, Active: true, EventsUpToDate: true},
+				{ID: "8", URL: testOpts.WebhookURL, Active: false, EventsUpToDate: true},
+				{ID: "9", URL: "https://something-else.example.com"},
+				{ID: "7", URL: testOpts.WebhookURL, Active: true, EventsUpToDate: true},
+			}
+			opts := testOpts
+			opts.ForceAuthToken = force
+
+			if failed := Sync(context.Background(), logr.Discard(), client, opts, []string{"org/a"}, nil); len(failed) != 0 {
+				t.Fatalf("unexpected failures: %v", failed)
+			}
+
+			want := []gitProviderClients.Webhook{
+				{ID: "9", URL: "https://something-else.example.com"},
+				{ID: "7", URL: testOpts.WebhookURL, Active: true, EventsUpToDate: true},
+			}
+			if got := client.hooks["org/a"]; !slices.Equal(got, want) {
+				t.Errorf("hooks = %+v, want %+v", got, want)
+			}
+			if got := fmt.Sprintf("created %v, updated %v", client.created, client.updated); got != "created [], updated [org/a]" {
+				t.Errorf("%s, want created [], updated [org/a]", got)
+			}
+		})
+	}
+}
+
+// A duplicate that cannot be deleted must not fail the ensure (reason at
+// ensureWebhook): the kept hook is still brought up to date, and the other
+// duplicates are still deleted.
+func TestSyncEnsuresTheKeptHookWhenADuplicateCannotBeDeleted(t *testing.T) {
+	client := newFakeClient()
+	client.hooks["org/a"] = []gitProviderClients.Webhook{
+		{ID: "7", URL: testOpts.WebhookURL, Active: false, EventsUpToDate: true},
+		{ID: "8", URL: testOpts.WebhookURL, Active: true, EventsUpToDate: true},
+		{ID: "9", URL: testOpts.WebhookURL, Active: true, EventsUpToDate: true},
+	}
+	client.deleteErrForHook = map[string]error{"8": fmt.Errorf("forbidden")}
+
+	if failed := Sync(context.Background(), logr.Discard(), client, testOpts, []string{"org/a"}, nil); len(failed) != 0 {
+		t.Fatalf("a failed duplicate delete must not fail the ensure, got %v", failed)
+	}
+
+	want := []gitProviderClients.Webhook{
+		{ID: "7", URL: testOpts.WebhookURL, Active: true, EventsUpToDate: true},
+		{ID: "8", URL: testOpts.WebhookURL, Active: true, EventsUpToDate: true},
+	}
+	if got := client.hooks["org/a"]; !slices.Equal(got, want) {
+		t.Errorf("hooks = %+v, want %+v", got, want)
+	}
+}
+
+// If the kept hook cannot be updated, the duplicates stay: deleted first, a
+// project whose kept hook is broken would be left without a working one.
+func TestSyncKeepsDuplicatesWhenTheKeptHookCannotBeUpdated(t *testing.T) {
+	client := newFakeClient()
+	client.hooks["org/a"] = []gitProviderClients.Webhook{
+		{ID: "7", URL: testOpts.WebhookURL, Active: false, EventsUpToDate: true},
+		{ID: "8", URL: testOpts.WebhookURL, Active: true, EventsUpToDate: true},
+	}
+	client.updateErr = map[string]error{"org/a": fmt.Errorf("forbidden")}
+
+	failed := Sync(context.Background(), logr.Discard(), client, testOpts, []string{"org/a"}, nil)
+
+	if got := fmt.Sprint(failed); got != "map[org/a:forbidden]" {
+		t.Errorf("failed = %s, want map[org/a:forbidden]", got)
+	}
+	want := []gitProviderClients.Webhook{
+		{ID: "7", URL: testOpts.WebhookURL, Active: false, EventsUpToDate: true},
+		{ID: "8", URL: testOpts.WebhookURL, Active: true, EventsUpToDate: true},
+	}
+	if got := client.hooks["org/a"]; !slices.Equal(got, want) {
+		t.Errorf("hooks = %+v, want %+v", got, want)
+	}
+}
+
+// Removal deletes every hook of ours. Stopping after the first, a duplicate
+// would stay on a project the job no longer covers, and nothing would remove
+// it.
+func TestSyncRemovalDeletesEveryOperatorHook(t *testing.T) {
+	client := newFakeClient()
+	client.hooks["org/old"] = []gitProviderClients.Webhook{
+		{ID: "3", URL: testOpts.WebhookURL},
+		{ID: "4", URL: "https://something-else.example.com"},
+		{ID: "5", URL: testOpts.WebhookURL},
+		{ID: "6", URL: hookURLUnderOldBaseURL},
+	}
+
+	_ = Sync(context.Background(), logr.Discard(), client, testOpts, nil, []string{"org/old"})
+
+	want := []gitProviderClients.Webhook{{ID: "4", URL: "https://something-else.example.com"}}
+	if got := client.hooks["org/old"]; !slices.Equal(got, want) {
+		t.Errorf("hooks = %+v, want %+v", got, want)
+	}
+}
+
+// A failed delete during removal does not stop the remaining hooks of ours
+// from being deleted.
+func TestSyncRemovalContinuesAfterAFailedDelete(t *testing.T) {
+	client := newFakeClient()
+	client.hooks["org/old"] = []gitProviderClients.Webhook{
+		{ID: "3", URL: testOpts.WebhookURL},
+		{ID: "5", URL: testOpts.WebhookURL},
+	}
+	client.deleteErrForHook = map[string]error{"3": fmt.Errorf("forbidden")}
+
+	_ = Sync(context.Background(), logr.Discard(), client, testOpts, nil, []string{"org/old"})
+
+	want := []gitProviderClients.Webhook{{ID: "3", URL: testOpts.WebhookURL}}
+	if got := client.hooks["org/old"]; !slices.Equal(got, want) {
+		t.Errorf("hooks = %+v, want %+v", got, want)
 	}
 }
