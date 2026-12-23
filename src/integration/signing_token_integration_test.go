@@ -195,7 +195,7 @@ func freePort(t *testing.T) string {
 	if err != nil {
 		t.Fatalf("reserve port: %v", err)
 	}
-	defer l.Close()
+	defer func() { _ = l.Close() }()
 	return strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
 }
 
@@ -205,7 +205,7 @@ func waitReady(t *testing.T, baseURL string) {
 	for time.Now().Before(deadline) {
 		// The route is POST-only, so a GET returns 405 — which still proves the server is listening.
 		if resp, err := http.Get(baseURL + "/webhook/v1/gitlab"); err == nil {
-			resp.Body.Close()
+			_ = resp.Body.Close()
 			return
 		}
 		time.Sleep(50 * time.Millisecond)
@@ -226,7 +226,7 @@ func post(t *testing.T, url string, body []byte, headers map[string]string) (int
 	if err != nil {
 		t.Fatalf("do request: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	b, _ := io.ReadAll(resp.Body)
 	return resp.StatusCode, string(b)
 }

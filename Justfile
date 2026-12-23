@@ -48,7 +48,7 @@ helm-docs:
     helm-docs --chart-search-root charts/renovate-operator
 
 # Run tests and linters for quick iteration locally.
-check: generate golangci-lint test-unit test-helm
+check: generate golangci-lint test-unit test-integration test-helm
 
 # Execute unit tests
 test-unit: generate
