@@ -3382,6 +3382,7 @@ spec:
                 description: |-
                   Init containers to run before the main renovate container in discovery and executor pods.
                   privileged and allowPrivilegeEscalation are rejected: both hand the pod a route off the node.
+                  Names must be unique and must not be renovate or discovery, the main containers' names.
                 items:
                   description: A single application container that you want to run
                     within a pod.
@@ -4962,7 +4963,12 @@ spec:
                   type: object
                 maxItems: 64
                 type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
                 x-kubernetes-validations:
+                - message: initContainers must not be named renovate or discovery
+                  rule: self.all(c, c.name != 'renovate' && c.name != 'discovery')
                 - message: privileged initContainers are not allowed on RenovateJob
                     pods
                   rule: self.all(c, !has(c.securityContext) || !has(c.securityContext.privileged)

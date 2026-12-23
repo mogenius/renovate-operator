@@ -99,11 +99,9 @@ func (r *podLogReader) GetSucceededJobLog(ctx context.Context, job *batchv1.Job)
 	})
 	latest := succeeded[0]
 
-	logOpts := &corev1.PodLogOptions{}
-	if len(latest.Spec.Containers) > 0 {
-		logOpts.Container = latest.Spec.Containers[0].Name
-	}
-	req := r.clientset.CoreV1().Pods(latest.Namespace).GetLogs(latest.Name, logOpts)
+	req := r.clientset.CoreV1().Pods(latest.Namespace).GetLogs(latest.Name, &corev1.PodLogOptions{
+		Container: latest.Spec.Containers[0].Name,
+	})
 	stream, err := req.Stream(ctx)
 	if err != nil {
 		return "", err
