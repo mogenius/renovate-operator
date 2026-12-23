@@ -99,17 +99,18 @@ don't want them.
 
 ### Excluding a repository that matches the topic anyway
 
-Topics can be negated with `!`, which is useful when a topic is applied broadly and a few repos
-should opt out:
+Topics cannot be negated. Exclude the repository by name with a negated
+[`discoveryFilters`](../configuration/autodiscovery.md#using-discovery-filter) entry instead, which
+Renovate applies after topic discovery:
 
 ```yaml
 discoverTopics:
   - renovate
-  - "!renovate-ignore"
+discoveryFilters:
+  - "!my-org/legacy-api"
 ```
 
-A repository tagged with both `renovate` and `renovate-ignore` is skipped. Quote entries starting
-with `!` in YAML.
+Quote entries starting with `!` in YAML.
 
 ### Troubleshooting
 
