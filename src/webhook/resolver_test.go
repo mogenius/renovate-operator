@@ -302,8 +302,11 @@ func TestFindAndAuthenticateJobCheckerErrorOnOneCandidate(t *testing.T) {
 	}
 
 	_, _, err = FindAndAuthenticateJob(context.Background(), lister, "", "", "org/repo", checkerFor(false))
-	if !errors.Is(err, ErrCredentialCheckFailed) {
-		t.Errorf("expected ErrCredentialCheckFailed, got %v", err)
+	if !errors.Is(err, ErrAuthenticationFailed) || errors.Is(err, ErrCredentialCheckFailed) {
+		t.Errorf("expected ErrAuthenticationFailed only, got %v", err)
+	}
+	if err == nil || !strings.Contains(err.Error(), "ns1/job1: auth error") {
+		t.Errorf("expected the check error to be kept, got %v", err)
 	}
 }
 

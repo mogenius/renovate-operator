@@ -477,6 +477,38 @@ func TestGitHubRepositoryEventCredentialCheckError(t *testing.T) {
 	}
 }
 
+func TestGitHubRepositoryEventMismatchWinsOverCredentialCheckError(t *testing.T) {
+	job1 := makeGitHubRenovateJob("renovate", "job1", "example/*")
+	job1.Spec.Webhook.Authentication = &api.RenovateWebhookAuth{Enabled: true}
+	job2 := makeGitHubRenovateJob("renovate", "job2", "example/*")
+	job2.Spec.Webhook.Authentication = &api.RenovateWebhookAuth{Enabled: true}
+	mockManager := &mockWebhookManager{
+		listRenovateJobsFullFunc: func(ctx context.Context) ([]api.RenovateJob, error) {
+			return []api.RenovateJob{job1, job2}, nil
+		},
+		isWebhookTokenValidFunc: func(ctx context.Context, job crdmanager.RenovateJobIdentifier, token string) (bool, error) {
+			if job.Name == "job1" {
+				return false, errors.New("secret unavailable")
+			}
+			return false, nil
+		},
+	}
+	server := &Server{manager: mockManager, discovery: &fakeDiscoveryAgent{}, logger: logr.Discard()}
+
+	body, _ := json.Marshal(GitHubRepositoryEvent{
+		Action:     "created",
+		Repository: GitHubRepository{FullName: "example/repo"},
+	})
+	req := httptest.NewRequest(http.MethodPost, "/webhook/v1/github", bytes.NewReader(body))
+	req.Header.Set("X-GitHub-Event", "repository")
+	req.Header.Set("Authorization", "Bearer token")
+	w := httptest.NewRecorder()
+	server.githubWebhook(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("expected status %d, got %d: %s", http.StatusUnauthorized, w.Code, w.Body.String())
+	}
+}
+
 func TestGitHubPullRequestEventsStillScheduleProjects(t *testing.T) {
 	updateCalled := false
 	mockManager := &mockWebhookManager{
