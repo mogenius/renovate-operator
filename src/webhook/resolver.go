@@ -19,6 +19,8 @@ var ErrNoMatchingJob = errors.New("no matching renovate job found")
 // ErrAuthenticationFailed is returned when candidates were found but none passed authentication.
 var ErrAuthenticationFailed = errors.New("authentication failed")
 
+// ErrCredentialCheckFailed is returned when no candidate could be checked, e.g. because its
+// webhook secret could not be read. A definite mismatch on any candidate is ErrAuthenticationFailed.
 var ErrCredentialCheckFailed = errors.New("credential check failed")
 
 // AuthChecker validates a credential against a specific RenovateJob.
@@ -45,7 +47,7 @@ type credentialValidator interface {
 // (the stored spec if its templateRef can't be resolved).
 //
 // Returns ErrNoMatchingJob when no job matches the filters, ErrAuthenticationFailed when
-// candidates exist but none pass authentication, ErrCredentialCheckFailed when a checker errored.
+// candidates exist but none pass authentication, ErrCredentialCheckFailed when every check errored.
 func FindAndAuthenticateJob(
 	ctx context.Context,
 	manager jobLister,
@@ -65,6 +67,7 @@ func FindAndAuthenticateJob(
 	}
 
 	var checkErrs []error
+	mismatched := false
 	for i := range candidates {
 		job := candidates[i]
 		id := crdmanager.RenovateJobIdentifier{Name: job.Name, Namespace: job.Namespace}
@@ -81,15 +84,26 @@ func FindAndAuthenticateJob(
 			continue
 		}
 		if !ok {
+			mismatched = true
 			continue
 		}
 		return id, &job, nil
 	}
 
-	if len(checkErrs) > 0 {
-		return crdmanager.RenovateJobIdentifier{}, nil, fmt.Errorf("%w: %w", ErrCredentialCheckFailed, errors.Join(checkErrs...))
+	return crdmanager.RenovateJobIdentifier{}, nil, authFailure(checkErrs, mismatched)
+}
+
+// authFailure builds the error for a request no candidate authenticated. The check errors
+// are wrapped either way so their cause reaches the log.
+func authFailure(checkErrs []error, mismatched bool) error {
+	if len(checkErrs) == 0 {
+		return ErrAuthenticationFailed
 	}
-	return crdmanager.RenovateJobIdentifier{}, nil, ErrAuthenticationFailed
+	sentinel := ErrCredentialCheckFailed
+	if mismatched {
+		sentinel = ErrAuthenticationFailed
+	}
+	return fmt.Errorf("%w: %w", sentinel, errors.Join(checkErrs...))
 }
 
 type jobGetter interface {

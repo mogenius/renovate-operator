@@ -128,6 +128,7 @@ type discoveryOutcome struct {
 	matched, authenticated, started, running, suspended, failed int
 	startedJobs                                                 []string
 	checkErrs                                                   []error
+	mismatched                                                  bool
 }
 
 // runDiscoveryForRepositories starts a discovery for every webhook-enabled
@@ -157,10 +158,7 @@ func (s *Server) runDiscoveryForRepositories(ctx context.Context, w http.Respons
 		metricStore.IncWebhookRequest(ctx, provider, "ignored")
 		s.writeJSON(w, http.StatusOK, map[string]string{"message": "event ignored", "reason": "no matching renovate job"})
 	case outcome.authenticated == 0:
-		authErr := ErrAuthenticationFailed
-		if len(outcome.checkErrs) > 0 {
-			authErr = fmt.Errorf("%w: %w", ErrCredentialCheckFailed, errors.Join(outcome.checkErrs...))
-		}
+		authErr := authFailure(outcome.checkErrs, outcome.mismatched)
 		s.recordResolverAuthFailure(ctx, provider, authErr, signatureWasUsed(r))
 		metricStore.IncWebhookRequest(ctx, provider, "rejected")
 		s.handleResolverError(w, authErr)
@@ -209,6 +207,7 @@ func (s *Server) startDiscoveries(ctx context.Context, r *http.Request, body []b
 				continue
 			}
 			if !ok {
+				outcome.mismatched = true
 				continue
 			}
 		}
