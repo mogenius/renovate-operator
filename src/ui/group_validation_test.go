@@ -19,6 +19,7 @@ func TestValidateGroupName(t *testing.T) {
 		{"valid with at", "team@company.com", false},
 		{"valid with slash", "org/team", false},
 		{"valid with colon", "org:team", false},
+		{"valid with hash (Okta attribute group)", "okta#department#sales", false},
 		{"empty string", "", true},
 		{"too long", string(make([]byte, 257)), true},
 		{"valid with spaces", "team alpha", false},
@@ -27,7 +28,7 @@ func TestValidateGroupName(t *testing.T) {
 		{"invalid characters newline", "team\nalpha", true},
 		{"invalid characters null", "team\x00alpha", true},
 		{"unicode characters", "团队-A", true}, // Not in allowed set
-		{"just valid characters", "abcABC123._@/,= -", false},
+		{"just valid characters", "abcABC123._@/,= -:#", false},
 	}
 
 	for _, tt := range tests {
@@ -256,6 +257,12 @@ func TestValidateAndNormalizeGroups(t *testing.T) {
 			groups: []string{"All Users", "Engineering Team", " Team Alpha ", "team-no-spaces"},
 			config: GroupFilterConfig{},
 			want:   []string{"all users", "engineering team", "team alpha", "team-no-spaces"},
+		},
+		{
+			name:   "real-world Okta groups generated from profile attributes",
+			groups: []string{"okta#Department#Sales", "okta#team#platform", "Everyone"},
+			config: GroupFilterConfig{AllowedPattern: regexp.MustCompile(`^okta#(department#sales|team#platform)$`)},
+			want:   []string{"okta#department#sales", "okta#team#platform"},
 		},
 		{
 			name:   "all groups filtered out (warning case)",
