@@ -23,6 +23,10 @@ func TestParseWebhookTriggerEvents(t *testing.T) {
 			Push: []PushTriggerEvent{PushDefaultBranch},
 		}},
 		{value: `{"push":["anyBranch"]}`, wantErr: true},
+		{value: `{"checkSuite":["succeeded"]}`, want: WebhookTriggerEvents{
+			CheckSuite: []CheckSuiteTriggerEvent{CheckSuiteSucceeded},
+		}},
+		{value: `{"checkSuite":["failed"]}`, wantErr: true},
 		{value: `pullRequest.merged`, wantErr: true},
 		{value: `null`, wantErr: true},
 		{value: `{"pullRequest":["edited"]} junk`, wantErr: true},
@@ -30,6 +34,9 @@ func TestParseWebhookTriggerEvents(t *testing.T) {
 	}
 	if len(DefaultWebhookTriggerEvents().Push) != 0 {
 		t.Error("push must stay opt-in: the default changes the subscription of every managed hook")
+	}
+	if len(DefaultWebhookTriggerEvents().CheckSuite) != 0 {
+		t.Error("checkSuite must stay opt-in: the default changes the subscription of every managed hook")
 	}
 	for _, tt := range tests {
 		t.Run(tt.value, func(t *testing.T) {

@@ -54,6 +54,18 @@ tests:
         name: WEBHOOK_TRIGGER_ON_EVENT
         value: '{"push":["defaultBranch"]}'
 
+- it: Renders the checkSuite event
+  set:
+    webhook.enabled: true
+    webhook.triggerOnEvent:
+      checkSuite: [succeeded]
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: WEBHOOK_TRIGGER_ON_EVENT
+        value: '{"checkSuite":["succeeded"]}'
+
 - it: Rejects unknown events
   set:
     webhook.enabled: true

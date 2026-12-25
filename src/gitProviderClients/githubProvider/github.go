@@ -86,12 +86,16 @@ type githubHookConfig struct {
 
 // webhookEvents is the subscription for operator-managed hooks: the issue and
 // pull request events used by the Renovate checkbox and merge triggers, plus
-// push when the job's trigger events include it.
+// push and check_suite when the job's trigger events include them.
 func (c *GitHubClient) webhookEvents() []string {
+	events := []string{"issues", "pull_request"}
 	if slices.Contains(c.TriggerEvents.Push, api.PushDefaultBranch) {
-		return []string{"issues", "pull_request", "push"}
+		events = append(events, "push")
 	}
-	return []string{"issues", "pull_request"}
+	if slices.Contains(c.TriggerEvents.CheckSuite, api.CheckSuiteSucceeded) {
+		events = append(events, "check_suite")
+	}
+	return events
 }
 
 func (c *GitHubClient) toWebhook(h githubHook) gitProviderClients.Webhook {
