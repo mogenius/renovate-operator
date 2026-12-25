@@ -1,5 +1,31 @@
 # Changelog
 
+## [7.3.0](https://github.com/mogenius/renovate-operator/compare/7.2.0...7.3.0) (2026-12-25)
+
+
+### Features
+
+* **chart:** aggregate read access to the CRDs into view, edit and admin ([22a79f0](https://github.com/mogenius/renovate-operator/commit/22a79f0cffe5adf8f18d883827dad28588d85231))
+* **chart:** aggregate write access to the CRDs into edit and admin ([db1c451](https://github.com/mogenius/renovate-operator/commit/db1c451f6789efcda7ea7ecf966ad7ada8231da8))
+* **operator:** add initContainers support to RenovateJobSpec ([7123733](https://github.com/mogenius/renovate-operator/commit/7123733dfac919010496600fcd137c61de44e1ac)), refs [#738](https://github.com/mogenius/renovate-operator/issues/738)
+* **ui:** match job names in the dashboard search ([#923](https://github.com/mogenius/renovate-operator/issues/923)) ([8bdbb80](https://github.com/mogenius/renovate-operator/commit/8bdbb8098539db65b061b640e6913fb83d20ff8f))
+* **ui:** print multi-line log values such as stack traces line by line ([bcaf1a9](https://github.com/mogenius/renovate-operator/commit/bcaf1a9c0fc08e516bceab4846181a9b63e63357))
+* **webhook:** trigger a run when a check suite succeeds on a Renovate branch ([d7b6798](https://github.com/mogenius/renovate-operator/commit/d7b6798c1cc904ed5721768f8f094a8145957d0b)), refs [#891](https://github.com/mogenius/renovate-operator/issues/891)
+
+
+### Bug Fixes
+
+* **deps:** update aws-sdk-go-v2 ([a918f96](https://github.com/mogenius/renovate-operator/commit/a918f961448dd7d7425adf30388ba6a8641eb8a2))
+* **deps:** update go module directive to v1.27.5 ([13808d8](https://github.com/mogenius/renovate-operator/commit/13808d8bd1357398cf80ec6bcf9e5868505af3c5))
+* **deps:** update module github.com/netresearch/go-cron to v0.20.0 ([a965e47](https://github.com/mogenius/renovate-operator/commit/a965e470d872cda1adbadf567aae43ba3ad7d3bd))
+* **deps:** update module github.com/valkey-io/valkey-go to v1.0.81 ([625e61e](https://github.com/mogenius/renovate-operator/commit/625e61e6d638d893e4dd07e71ee4c60ee434a294))
+* **deps:** update node.js to v26.15.1 ([c7eb92e](https://github.com/mogenius/renovate-operator/commit/c7eb92e9cb6ba8a80d2aa5f1a080359213be501a))
+* **deps:** update registry.k8s.io/kubectl docker tag to v1.38.0 ([4270752](https://github.com/mogenius/renovate-operator/commit/4270752286fbcc2ce2a216341f3c1a1adcd93609))
+* **operator:** reject clashing initContainer names at apply time ([#939](https://github.com/mogenius/renovate-operator/issues/939)) ([abbc1be](https://github.com/mogenius/renovate-operator/commit/abbc1bec8e60ae3124dc871c04ae45c842f7637e))
+* **webhook:** don't count a failed credential check as a bad signature ([8890e66](https://github.com/mogenius/renovate-operator/commit/8890e6692af23b7c1bb3c905e6dbc68333921d38))
+* **webhook:** let a credential mismatch win over a failed check ([2a7df78](https://github.com/mogenius/renovate-operator/commit/2a7df78db5fb44a89c1941eabe40f0b91c1a1fea))
+* **webhook:** serve unified-host webhooks under the base path ([4ace262](https://github.com/mogenius/renovate-operator/commit/4ace2629184cd37f99a51df54c2a4e6c2784f3f6)), refs [#904](https://github.com/mogenius/renovate-operator/issues/904)
+
 ## [7.2.0](https://github.com/mogenius/renovate-operator/compare/7.1.0...7.2.0) (2026-12-10)
 
 
