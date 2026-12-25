@@ -267,7 +267,10 @@ The same URL also handles the pull request and issue events described in
 `webhook.authentication` in the template with the same secret. For
 [push triggers](../webhooks/github.md#push-events-opt-in), also set
 `push: [defaultBranch]` to `webhook.triggerOnEvent` in the template and subscribe
-the App to **Push** events.
+the App to **Push** events. For
+[check suite triggers](../webhooks/github.md#check-suite-events-opt-in), set
+`checkSuite: [succeeded]` there instead or as well, grant the App read access to
+**Checks** and subscribe it to **Check suite** events.
 
 ## Policy
 

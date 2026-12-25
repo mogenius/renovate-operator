@@ -47,6 +47,16 @@ const (
 	PushDefaultBranch PushTriggerEvent = "defaultBranch"
 )
 
+// CheckSuiteTriggerEvent is a CI check suite event that can trigger a
+// Renovate run (GitHub).
+// +kubebuilder:validation:Enum=succeeded
+type CheckSuiteTriggerEvent string
+
+const (
+	// a check suite completed successfully on a Renovate branch
+	CheckSuiteSucceeded CheckSuiteTriggerEvent = "succeeded"
+)
+
 // WebhookTriggerEvents selects the platform events that trigger a Renovate
 // run. An omitted list triggers on none of its events.
 type WebhookTriggerEvents struct {
@@ -56,18 +66,22 @@ type WebhookTriggerEvents struct {
 	Issues []IssueTriggerEvent `json:"issues,omitempty"`
 	// +optional
 	Push []PushTriggerEvent `json:"push,omitempty"`
+	// +optional
+	CheckSuite []CheckSuiteTriggerEvent `json:"checkSuite,omitempty"`
 }
 
 var (
 	allPullRequestTriggerEvents = []PullRequestTriggerEvent{PullRequestEdited, PullRequestMerged, PullRequestClosed, PullRequestReopened}
 	allIssueTriggerEvents       = []IssueTriggerEvent{IssueEdited, IssueClosed}
 	allPushTriggerEvents        = []PushTriggerEvent{PushDefaultBranch}
+	allCheckSuiteTriggerEvents  = []CheckSuiteTriggerEvent{CheckSuiteSucceeded}
 )
 
 // DefaultWebhookTriggerEvents returns every pull request and issue event, the
-// behavior before triggers became configurable. Push events are opt-in:
-// webhook sync subscribes managed hooks to push only when it is selected, so
-// a default including it would rewrite every existing hook on upgrade.
+// behavior before triggers became configurable. Push and check suite events
+// are opt-in: webhook sync subscribes managed hooks to them only when they are
+// selected, so a default including them would rewrite every existing hook on
+// upgrade.
 func DefaultWebhookTriggerEvents() WebhookTriggerEvents {
 	return WebhookTriggerEvents{
 		PullRequest: slices.Clone(allPullRequestTriggerEvents),
@@ -115,6 +129,11 @@ func (e WebhookTriggerEvents) Validate() error {
 	for _, ev := range e.Push {
 		if !slices.Contains(allPushTriggerEvents, ev) {
 			return fmt.Errorf("unknown push event %q, expected one of %v", ev, allPushTriggerEvents)
+		}
+	}
+	for _, ev := range e.CheckSuite {
+		if !slices.Contains(allCheckSuiteTriggerEvents, ev) {
+			return fmt.Errorf("unknown checkSuite event %q, expected one of %v", ev, allCheckSuiteTriggerEvents)
 		}
 	}
 	return nil
