@@ -189,7 +189,14 @@ class DashboardPage {
   }
 
   projectCell(projectName) {
-    return this.page.getByRole("cell", { name: projectName, exact: true });
+    // The cell holding a project's name. Accessible-name matching on the cell
+    // would break now that the cell also holds the pin control, whose "Pin …"
+    // label is part of the cell's computed name, so the cell is reached through
+    // the stable data-testid on the name span instead.
+    return this.page
+      .locator('[data-testid="project-name"]')
+      .filter({ hasText: new RegExp(`^${projectName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) })
+      .locator("xpath=ancestor::td");
   }
 
   /**
@@ -355,6 +362,54 @@ class DashboardPage {
   async readStoredToggledJobCardKeys() {
     return this.page.evaluate(() =>
       JSON.parse(localStorage.getItem("toggledJobCards") || "[]"),
+    );
+  }
+
+  /**
+   * The pin/unpin button of a project. `data-project-row` is the hook both
+   * layouts share — the table row on wide screens and the stacked card below the
+   * `lg` breakpoint — and the Pinned section has no such attribute, so a pin in
+   * the section is never matched here.
+   */
+  pinButton(projectName) {
+    return this.page
+      .locator(`[data-project-row="${projectName}"]`)
+      .getByRole("button", { name: /^(Pin|Unpin) / });
+  }
+
+  /**
+   * The pin/unpin button of a project inside a specific job's card. Needed when
+   * two jobs track the same repository: `data-project-row` alone would match
+   * both rows.
+   */
+  pinButtonInJob(jobName, projectName) {
+    return this.jobCard(jobName)
+      .locator(`[data-project-row="${projectName}"]`)
+      .getByRole("button", { name: /^(Pin|Unpin) / });
+  }
+
+  /** The "Pinned" section at the top of the dashboard, or nothing when empty. */
+  get pinnedSection() {
+    return this.page.getByTestId("pinned-section");
+  }
+
+  /** The project names the Pinned section currently lists, in order. */
+  async pinnedProjectNames() {
+    return this.page.locator('[data-testid="pinned-project-name"]').allTextContents();
+  }
+
+  /** The unpin button of one row inside the Pinned section. */
+  unpinButton(projectName) {
+    return this.pinnedSection.getByRole("button", {
+      name: `Unpin ${projectName}`,
+      exact: true,
+    });
+  }
+
+  /** The composite keys (namespace/job/project) the page persisted under `pinnedProjects`. */
+  async readStoredPinnedProjectKeys() {
+    return this.page.evaluate(() =>
+      JSON.parse(localStorage.getItem("pinnedProjects") || "[]"),
     );
   }
 }
