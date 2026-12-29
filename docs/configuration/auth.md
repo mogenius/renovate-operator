@@ -117,6 +117,8 @@ auth:
     redirectUrl: ""                           # Optional: auto-detected from ingress
     redirectScheme: ""                        # Optional: http or https, overrides the auto-detected scheme
     orgGroups: false                          # Optional: map org and team membership to groups (needs read:org)
+    url: ""                                   # Optional: GitHub Enterprise Server web URL, defaults to https://github.com
+    apiUrl: ""                                # Optional: API base URL, derived from url when empty
 ```
 
 Redirect URL auto-detection and `redirectScheme` behave exactly as described for [OIDC](#helm-configuration) above.
@@ -142,6 +144,27 @@ https://<your-operator-host>/auth/callback
 
 The operator requests the `read:user` and `user:email` scopes, plus `read:org` when
 `auth.github.orgGroups` is enabled. On logout, the OAuth token is automatically revoked.
+
+### GitHub Enterprise Server
+
+To sign in against a GitHub Enterprise Server instance instead of github.com, create the
+OAuth App on that instance (**Settings → Developer settings → OAuth Apps**, with the same
+callback URL as above) and set `url` to its web address:
+
+```yaml
+auth:
+  github:
+    enabled: true
+    clientId: "your-ghes-client-id"
+    existingSecret: "github-oauth-secret"
+    url: "https://github.example.com"
+```
+
+The operator then sends users to `<url>/login/oauth/authorize`, exchanges the code at
+`<url>/login/oauth/access_token` and calls the REST API at `<url>/api/v3`. Set `apiUrl`
+only when the API lives on its own host, as on GHE.com
+(`url: https://<subdomain>.ghe.com`, `apiUrl: https://api.<subdomain>.ghe.com`). Both
+must be `https` URLs; the operator refuses to start otherwise.
 
 ---
 

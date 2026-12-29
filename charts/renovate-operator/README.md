@@ -31,6 +31,7 @@ Kubernetes: `>=1.29.0-0`
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | affinity | object | `{}` | affinity for the operator pod |
+| auth.github.apiUrl | string | `""` | optional: GitHub REST API base URL. Derived from url when empty (https://api.github.com for github.com, <url>/api/v3 otherwise); set it where the API has its own host, e.g. https://api.<subdomain>.ghe.com |
 | auth.github.clientId | string | `""` | GitHub OAuth App client ID |
 | auth.github.enabled | bool | `false` | whether to enable GitHub OAuth authentication for the UI (mutually exclusive with OIDC) |
 | auth.github.existingSecret | string | `""` | name of an existing secret containing the GitHub OAuth client secret |
@@ -39,6 +40,7 @@ Kubernetes: `>=1.29.0-0`
 | auth.github.redirectUrl | string | `""` | optional: GitHub OAuth redirect URL (auto-detected from ingress host if empty) |
 | auth.github.secretKey | string | `"client-secret"` | key in the existing secret that contains the GitHub OAuth client secret |
 | auth.github.sessionSecretKey | string | `""` | optional: session encryption secret (auto-generated if empty, but sessions won't survive pod restarts) |
+| auth.github.url | string | `""` | optional: web URL of the GitHub instance to sign in with, e.g. https://github.example.com for GitHub Enterprise Server (defaults to https://github.com) |
 | auth.oidc.additionalScopes | list | `[]` | optional: additional OIDC scopes to request (e.g., "groups" for Keycloak) |
 | auth.oidc.allowedGroupPattern | string | `""` | Matched case-insensitively, since group names are normalized to lowercase. |
 | auth.oidc.allowedGroupPrefix | string | `""` | Matched case-insensitively, since group names are normalized to lowercase. |

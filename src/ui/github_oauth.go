@@ -4,13 +4,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"renovate-operator/internal/telemetry"
+	"renovate-operator/internal/utils"
 	"strings"
 	"time"
 
 	"github.com/go-logr/logr"
 	"golang.org/x/oauth2"
-	"golang.org/x/oauth2/github"
 )
 
 type GitHubOAuthConfig struct {
@@ -18,6 +19,13 @@ type GitHubOAuthConfig struct {
 	ClientSecret string
 	RedirectURL  string
 	OrgGroups    bool
+	// BaseURL is the web URL of the GitHub instance users sign in to, e.g.
+	// https://github.example.com for GitHub Enterprise Server. Empty means
+	// github.com.
+	BaseURL string
+	// APIURL overrides the REST API base derived from BaseURL, for instances
+	// whose API has its own host, such as GHE.com (https://api.<subdomain>.ghe.com).
+	APIURL string
 	// SessionDuration is the session lifetime; zero uses the 24h default.
 	SessionDuration time.Duration
 }
@@ -27,6 +35,44 @@ type GitHubOAuth struct {
 	oauth2Config oauth2.Config
 	httpClient   *http.Client
 	orgGroups    bool
+	// apiBaseURL is the REST API root without a trailing slash.
+	apiBaseURL string
+}
+
+// resolveGitHubEndpoints returns the OAuth endpoints and REST API base for the
+// configured instance. Both URLs must be absolute https URLs, since the client
+// secret and user tokens travel to them.
+func resolveGitHubEndpoints(baseURL, apiURL string) (oauth2.Endpoint, string, error) {
+	web, err := normalizeGitHubURLOr(baseURL, utils.GitHubComWebURL, "GitHub URL")
+	if err != nil {
+		return oauth2.Endpoint{}, "", err
+	}
+	api, err := normalizeGitHubURLOr(apiURL, utils.GitHubAPIURL(web), "GitHub API URL")
+	if err != nil {
+		return oauth2.Endpoint{}, "", err
+	}
+	return oauth2.Endpoint{
+		AuthURL:       web + "/login/oauth/authorize",
+		TokenURL:      web + "/login/oauth/access_token",
+		DeviceAuthURL: web + "/login/device/code",
+	}, api, nil
+}
+
+// normalizeGitHubURLOr checks that raw is an absolute https URL with no
+// credentials, query or fragment and strips any trailing slash. An empty raw
+// returns fallback.
+func normalizeGitHubURLOr(raw, fallback, label string) (string, error) {
+	if raw == "" {
+		return fallback, nil
+	}
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return "", fmt.Errorf("invalid %s: %w", label, err)
+	}
+	if u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return "", fmt.Errorf("invalid %s %q: must be an https URL without credentials, query or fragment", label, raw)
+	}
+	return strings.TrimRight(u.String(), "/"), nil
 }
 
 func NewGitHubOAuth(cfg GitHubOAuthConfig, encryptionKey [32]byte, logger logr.Logger, sessionStore SessionStore) (*GitHubOAuth, error) {
@@ -35,11 +81,16 @@ func NewGitHubOAuth(cfg GitHubOAuthConfig, encryptionKey [32]byte, logger logr.L
 		scopes = append(scopes, "read:org")
 	}
 
+	endpoint, apiBaseURL, err := resolveGitHubEndpoints(cfg.BaseURL, cfg.APIURL)
+	if err != nil {
+		return nil, err
+	}
+
 	oauth2Cfg := oauth2.Config{
 		ClientID:     cfg.ClientID,
 		ClientSecret: cfg.ClientSecret,
 		RedirectURL:  cfg.RedirectURL,
-		Endpoint:     github.Endpoint,
+		Endpoint:     endpoint,
 		Scopes:       scopes,
 	}
 
@@ -54,6 +105,7 @@ func NewGitHubOAuth(cfg GitHubOAuthConfig, encryptionKey [32]byte, logger logr.L
 		oauth2Config: oauth2Cfg,
 		httpClient:   &http.Client{Transport: telemetry.WrapTransport(http.DefaultTransport)},
 		orgGroups:    cfg.OrgGroups,
+		apiBaseURL:   apiBaseURL,
 	}, nil
 }
 
@@ -155,9 +207,9 @@ func (g *GitHubOAuth) HandleLogout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *GitHubOAuth) revokeGitHubToken(accessToken string) {
-	url := fmt.Sprintf("https://api.github.com/applications/%s/token", g.oauth2Config.ClientID)
+	revokeURL := fmt.Sprintf("%s/applications/%s/token", g.apiBaseURL, g.oauth2Config.ClientID)
 	body := fmt.Sprintf(`{"access_token":"%s"}`, accessToken)
-	req, err := http.NewRequest("DELETE", url, strings.NewReader(body))
+	req, err := http.NewRequest("DELETE", revokeURL, strings.NewReader(body))
 	if err != nil {
 		g.logger.Error(err, "failed to create token revocation request")
 		return
@@ -197,7 +249,7 @@ func (g *GitHubOAuth) fetchGitHubGroups(accessToken string) ([]string, error) {
 	type githubOrg struct {
 		Login string `json:"login"`
 	}
-	orgs, err := fetchAllPages[githubOrg](g, accessToken, "https://api.github.com/user/orgs?per_page=100")
+	orgs, err := fetchAllPages[githubOrg](g, accessToken, g.apiBaseURL+"/user/orgs?per_page=100")
 	if err != nil {
 		return nil, fmt.Errorf("fetching organizations: %w", err)
 	}
@@ -211,7 +263,7 @@ func (g *GitHubOAuth) fetchGitHubGroups(accessToken string) ([]string, error) {
 			Login string `json:"login"`
 		} `json:"organization"`
 	}
-	teams, err := fetchAllPages[githubTeam](g, accessToken, "https://api.github.com/user/teams?per_page=100")
+	teams, err := fetchAllPages[githubTeam](g, accessToken, g.apiBaseURL+"/user/teams?per_page=100")
 	if err != nil {
 		return nil, fmt.Errorf("fetching teams: %w", err)
 	}
@@ -302,7 +354,7 @@ func nextPageURL(link string) string {
 }
 
 func (g *GitHubOAuth) fetchGitHubUser(accessToken string) (email, name, login string, err error) {
-	req, err := http.NewRequest("GET", "https://api.github.com/user", nil)
+	req, err := http.NewRequest("GET", g.apiBaseURL+"/user", nil)
 	if err != nil {
 		return "", "", "", err
 	}
@@ -349,7 +401,7 @@ func (g *GitHubOAuth) fetchGitHubUser(accessToken string) (email, name, login st
 }
 
 func (g *GitHubOAuth) fetchPrimaryEmail(accessToken string) (string, error) {
-	req, err := http.NewRequest("GET", "https://api.github.com/user/emails", nil)
+	req, err := http.NewRequest("GET", g.apiBaseURL+"/user/emails", nil)
 	if err != nil {
 		return "", err
 	}

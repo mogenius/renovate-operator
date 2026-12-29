@@ -428,6 +428,55 @@ tests:
         name: GITHUB_ORG_GROUPS
         value: "true"
 
+- it: Passes GitHub Enterprise Server URLs when set
+  set:
+    auth:
+      github:
+        enabled: true
+        clientId: some-client-id
+        existingSecret: github-oauth
+        url: https://github.example.com
+        apiUrl: https://github.example.com/api/v3
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: GITHUB_URL
+        value: https://github.example.com
+  - contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: GITHUB_API_URL
+        value: https://github.example.com/api/v3
+
+- it: Omits GitHub Enterprise Server URLs by default
+  set:
+    auth:
+      github:
+        enabled: true
+        clientId: some-client-id
+        existingSecret: github-oauth
+  asserts:
+  - notContains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: GITHUB_URL
+      any: true
+  - notContains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: GITHUB_API_URL
+      any: true
+
+- it: Rejects a non-https GitHub URL
+  set:
+    auth:
+      github:
+        url: http://github.example.com
+  asserts:
+  - failedTemplate:
+      errorPattern: "/auth/github/url"
+
 - it: Enables authorization by default
   asserts:
   - contains:
