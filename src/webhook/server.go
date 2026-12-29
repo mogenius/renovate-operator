@@ -79,6 +79,7 @@ func RegisterWebhookRoutes(router *mux.Router, server *Server) {
 	sub.HandleFunc("/forgejo", server.forgejoWebhook).Methods("POST")
 	sub.HandleFunc("/gitea", server.giteaWebhook).Methods("POST")
 	sub.HandleFunc("/bitbucket", server.bitbucketWebhook).Methods("POST")
+	sub.HandleFunc("/harbor", server.harborWebhook).Methods("POST")
 }
 
 func (s *Server) Run() {
@@ -146,17 +147,17 @@ func (s *Server) runRenovate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	checker := buildAuthCheckerFromRequest(r, body, s.manager)
-	var jobId crdmanager.RenovateJobIdentifier
-	if all {
-		jobId, err = AuthenticateJobForAllProjects(ctx, s.manager, namespace, jobName, checker)
-	} else {
-		jobId, _, err = FindAndAuthenticateJob(ctx, s.manager, namespace, jobName, project, checker)
+	if !all {
+		s.scheduleProject(ctx, w, r, provider, body, project, namespace, jobName)
+		return
 	}
+
+	checker := buildAuthCheckerFromRequest(r, body, s.manager)
+	jobId, err := AuthenticateJobForAllProjects(ctx, s.manager, namespace, jobName, checker)
 	if err != nil {
 		s.recordResolverAuthFailure(ctx, provider, err, signatureWasUsed(r))
 		metricStore.IncWebhookRequest(ctx, provider, "rejected")
-		s.logger.Info("webhook resolve failed", "project", project, "all", all, "renovateJob", jobName, "namespace", namespace, "error", err)
+		s.logger.Info("webhook resolve failed", "all", all, "renovateJob", jobName, "namespace", namespace, "error", err)
 		s.handleResolverError(w, err)
 		return
 	}
@@ -165,27 +166,46 @@ func (s *Server) runRenovate(w http.ResponseWriter, r *http.Request) {
 		Status:   api.JobStatusScheduled,
 		Priority: 1,
 	}
-	if all {
-		isNotRunning := func(p crdmanager.RenovateProjectStatus) bool { return p.Status != api.JobStatusRunning }
-		if err := s.manager.UpdateProjectStatusBatched(ctx, isNotRunning, jobId, status); err != nil {
-			// The batch goes on past a failed project, so the others may already be scheduled;
-			// repeating the request is safe.
-			s.logger.Error(err, "Failed to schedule all projects", "renovateJob", jobId.Name, "namespace", jobId.Namespace)
-			metricStore.IncWebhookRequest(ctx, provider, "rejected")
-			s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to schedule all projects"})
-			return
-		}
-	} else {
-		err = s.manager.UpdateProjectStatus(ctx, project, jobId, status)
-		if s.handleUpdateProjectStatusError(w, err, project, jobId.Name, jobId.Namespace) {
-			metricStore.IncWebhookRequest(ctx, provider, "rejected")
-			return
-		}
+	isNotRunning := func(p crdmanager.RenovateProjectStatus) bool { return p.Status != api.JobStatusRunning }
+	if err := s.manager.UpdateProjectStatusBatched(ctx, isNotRunning, jobId, status); err != nil {
+		// The batch goes on past a failed project, so the others may already be scheduled;
+		// repeating the request is safe.
+		s.logger.Error(err, "Failed to schedule all projects", "renovateJob", jobId.Name, "namespace", jobId.Namespace)
+		metricStore.IncWebhookRequest(ctx, provider, "rejected")
+		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to schedule all projects"})
+		return
 	}
 
 	metricStore.IncWebhookRequest(ctx, provider, "accepted")
 	w.WriteHeader(http.StatusOK)
-	s.logger.V(2).Info("Successfully triggered Renovate", "project", project, "all", all, "renovateJob", jobId.Name, "namespace", jobId.Namespace, "priority", 1)
+	s.logger.V(2).Info("Successfully triggered Renovate", "all", all, "renovateJob", jobId.Name, "namespace", jobId.Namespace, "priority", 1)
+}
+
+// scheduleProject authenticates a delivery against the job owning project and schedules that
+// project, for the endpoints whose caller names the project in the query: /schedule and /harbor.
+func (s *Server) scheduleProject(ctx context.Context, w http.ResponseWriter, r *http.Request, provider string, body []byte, project, namespace, jobName string) {
+	checker := buildAuthCheckerFromRequest(r, body, s.manager)
+	jobId, _, err := FindAndAuthenticateJob(ctx, s.manager, namespace, jobName, project, checker)
+	if err != nil {
+		s.recordResolverAuthFailure(ctx, provider, err, signatureWasUsed(r))
+		metricStore.IncWebhookRequest(ctx, provider, "rejected")
+		s.logger.Info("webhook resolve failed", "provider", provider, "project", project, "renovateJob", jobName, "namespace", namespace, "error", err)
+		s.handleResolverError(w, err)
+		return
+	}
+
+	err = s.manager.UpdateProjectStatus(ctx, project, jobId, &types.RenovateStatusUpdate{
+		Status:   api.JobStatusScheduled,
+		Priority: 1,
+	})
+	if s.handleUpdateProjectStatusError(w, err, project, jobId.Name, jobId.Namespace) {
+		metricStore.IncWebhookRequest(ctx, provider, "rejected")
+		return
+	}
+
+	metricStore.IncWebhookRequest(ctx, provider, "accepted")
+	w.WriteHeader(http.StatusOK)
+	s.logger.V(2).Info("Successfully triggered Renovate", "provider", provider, "project", project, "renovateJob", jobId.Name, "namespace", jobId.Namespace, "priority", 1)
 }
 
 // recordResolverAuthFailure emits the appropriate webhook auth-failure metric for an
