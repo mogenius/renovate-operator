@@ -145,6 +145,22 @@
         );
       };
 
+      // The jobs the search box leaves, each with the projects it shows. A job matched by its
+      // own name keeps all its projects, whose names often say nothing about the job they
+      // belong to. Any other job keeps only the projects that match. The card list and the
+      // With Issues chip counts both go through here, so they cannot disagree.
+      const jobsMatchingSearch = (jobs, searchTerm) => {
+        const term = (searchTerm || "").trim().toLowerCase();
+        if (!term) return jobs;
+        const nameMatches = (name) => (name || "").toLowerCase().includes(term);
+        return jobs.flatMap((job) => {
+          if (nameMatches(job.name)) return [job];
+          const projects = (Array.isArray(job.projects) ? job.projects : [])
+            .filter((project) => nameMatches(project.name));
+          return projects.length > 0 ? [{ ...job, projects }] : [];
+        });
+      };
+
       // Expansion state a job card opens in before the user has touched it.
       // This is the single switch for the dashboard default.
       const JOB_CARDS_EXPANDED_BY_DEFAULT = true;
@@ -833,9 +849,6 @@
             .filter((job) => job.projects.length > 0);
         }, [jobs, selectedStatFilter, appliedIssueRefinement]);
 
-        const projectsWithIssues = useMemo(() => jobs.flatMap((job) =>
-          (Array.isArray(job.projects) ? job.projects : []).filter(projectHasIssues)), [jobs]);
-
         const filteredProjectCount = useMemo(() => {
           return filteredJobs.reduce(
             (total, job) => total + (Array.isArray(job.projects) ? job.projects.length : 0),
@@ -867,20 +880,15 @@
 
         const clearSearch = useCallback(() => setSearchTerm(""), []);
 
-        const searchFilteredJobs = useMemo(() => {
-          const term = searchTerm.trim().toLowerCase();
-          if (!term) return filteredJobs;
-          const nameMatches = (name) => (name || "").toLowerCase().includes(term);
-          // A job matched by its own name keeps all its projects, whose names often
-          // say nothing about the job they belong to. Any other job keeps only the
-          // projects that match.
-          return filteredJobs.flatMap((job) => {
-            if (nameMatches(job.name)) return [job];
-            const projects = (Array.isArray(job.projects) ? job.projects : [])
-              .filter((project) => nameMatches(project.name));
-            return projects.length > 0 ? [{ ...job, projects }] : [];
-          });
-        }, [filteredJobs, searchTerm]);
+        const searchFilteredJobs = useMemo(
+          () => jobsMatchingSearch(filteredJobs, searchTerm),
+          [filteredJobs, searchTerm]
+        );
+
+        // What the With Issues chips count: every project with issues that the search leaves,
+        // before any refinement. A chip then says how many rows selecting it would show.
+        const projectsWithIssues = useMemo(() => jobsMatchingSearch(jobs, searchTerm).flatMap((job) =>
+          (Array.isArray(job.projects) ? job.projects : []).filter(projectHasIssues)), [jobs, searchTerm]);
 
         // The stat badges and the search box narrow every card's project list, but a
         // card cannot tell a filtered list from a short one — so App states it.
