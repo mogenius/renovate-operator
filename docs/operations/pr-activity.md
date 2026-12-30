@@ -79,16 +79,21 @@ status:
 
 ### Categories
 
-Each warning and error is filed under one category, decided from its message (see `src/internal/parser/issueCategory.go`). The rules are tried in the order below, and the first match wins. So "config option X is deprecated" is a deprecation, and "registry rate limit reached" is a platform limit, not a lookup failure.
+Each warning and error is filed under one category, decided from its message (see `src/internal/parser/issueCategory.go`). The rules are tried in the order below, and the first match wins:
+
+- "config option X is deprecated" is a deprecation.
+- A failed lookup is a lookup failure whatever the package is called: "Failed to look up npm package eslint-config-preset" is not a config problem.
+- Words that also occur in package and branch names ("config", "preset") only count as a word of their own, so `renovate/eslint-config-preset-2.x` in a branch error doesn't make it a config problem.
+- "Registry rate limit reached" is a platform limit, and "Unexpected token < in JSON" is not an authentication problem.
 
 | Category | Meaning | Example messages |
 |---|---|---|
 | `deprecation` | Works today, will stop working in a later Renovate version | `Updating multiple npm lock files is deprecated…` |
-| `config` | The repository's Renovate config, or a preset it extends | `Found renovate config warnings`, `Cannot find preset's package` |
-| `platform` | Authentication, permissions or rate limits of the Git platform or a registry | `Authentication failure`, `403 Forbidden`, `Registry rate limit reached` |
-| `lookup` | A dependency's versions could not be looked up | `Package lookup failures`, `Failed to look up npm package …` |
+| `lookup` | A dependency's versions could not be looked up | `Package lookup failures`, `Failed to look up npm package …`, `Package file has unsupported registry` |
+| `config` | The repository's Renovate config, or a preset it extends | `Repository has invalid config`, `Found renovate config warnings`, `Invalid configuration option: …`, `Error parsing renovate.json`, `Cannot find preset's package` |
+| `platform` | Authentication, permissions or rate limits of the Git platform or a registry | `Authentication error - aborting`, `Bad credentials - aborting`, `403 Forbidden`, `Registry rate limit reached` |
 | `branches` | Creating or updating a branch, a lock file or another artifact failed | `Error updating branch: update failure`, `Artifact update error …`, `Command failed: npm install …` |
-| `other` | Anything else, including lines without a message | `Ignoring pinned dependency …` |
+| `other` | Anything else, including lines without a message | `Ignoring pinned dependency …`, `Disk space error - skipping` |
 
 Statuses written by an operator version before categories existed have neither `categoryCounts` nor `category`. The dashboard treats their issues as `other` until the project runs again.
 
