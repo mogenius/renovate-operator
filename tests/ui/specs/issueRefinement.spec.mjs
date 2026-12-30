@@ -31,6 +31,7 @@ const PROJECTS_WITH_LOOKUP_FAILURES = [
   "completed-with-warnings",
   "completed-with-truncated-detail",
   "onboarding-with-lookup-failures",
+  "onboarding-reported-raw",
 ];
 
 test.describe("With Issues refinement", () => {
@@ -79,10 +80,21 @@ test.describe("With Issues refinement", () => {
   test("a repository state separates onboarding repositories from onboarded ones", async ({ dashboard }) => {
     await openWithIssues(dashboard);
 
+    // both spellings of an onboarding run: the operator's "Onboarding", and Renovate's own
+    // "onboarding" result as older operator versions stored it
+    expect(await dashboard.issueRefinementChipCount("Onboarding")).toBe(2);
     await dashboard.issueRefinementChip("Onboarding").click();
 
-    await expectProjects(dashboard, ["onboarding-with-lookup-failures"]);
+    await expectProjects(dashboard, ["onboarding-with-lookup-failures", "onboarding-reported-raw"]);
     expect(dashboard.currentQuery().get("repo")).toBe("onboarding");
+  });
+
+  test("a raw onboarding result does not count as onboarded", async ({ dashboard }) => {
+    await openWithIssues(dashboard, { repo: "active" });
+
+    const visible = await dashboard.projectNamesInJob(JOB);
+    expect(visible).not.toContain("acme/onboarding-reported-raw");
+    expect(visible).not.toContain("acme/onboarding-with-lookup-failures");
   });
 
   test("a chip that would leave nothing cannot be picked", async ({ dashboard }) => {

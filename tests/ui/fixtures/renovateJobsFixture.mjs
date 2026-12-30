@@ -36,6 +36,9 @@ export const RENOVATE_RESULT_STATUSES = {
   disabled: "Disabled", // filterable
   noConfig: "No Config", // filterable
   onboarding: "Onboarding",
+  // Renovate's own "onboarding" result (renovatebot/renovate#45531), stored as-is by operator
+  // versions before the parser mapped it to "Onboarding"; it stays until the project runs again.
+  onboardingAsReportedByRenovate: "onboarding",
   unknown: "Unknown",
 };
 
@@ -383,6 +386,23 @@ export const PROJECT_STATE_VARIANTS = [
       renovateResultStatus: RENOVATE_RESULT_STATUSES.onboarding,
       duration: "21s",
       lastTransition: minutesBeforeLastTransition(1480),
+      prActivity: buildPRActivity(),
+      logIssues: buildLogIssues({
+        categoryCounts: { lookup: 1 },
+        warnCount: 1,
+        issues: [buildLogIssue({ level: LOG_LEVELS.warn, message: "Package lookup failures", category: ISSUE_CATEGORIES.lookup })],
+      }),
+    },
+  },
+  {
+    key: "onboarding-reported-raw",
+    description:
+      "onboarding, with the status an older operator stored for a newer Renovate's " +
+      "'onboarding' result — still an onboarding repository, not an onboarded one",
+    project: {
+      renovateResultStatus: RENOVATE_RESULT_STATUSES.onboardingAsReportedByRenovate,
+      duration: "19s",
+      lastTransition: minutesBeforeLastTransition(1490),
       prActivity: buildPRActivity(),
       logIssues: buildLogIssues({
         categoryCounts: { lookup: 1 },
