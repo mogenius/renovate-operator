@@ -16,9 +16,15 @@ webhook:
   ingress:
     enabled: true
     host: webhook.example.com
+    path: /webhook
 ```
 
 Make sure the ingress host resolves and (ideally) serves TLS.
+
+`webhook.ingress.path` and `webhook.route.path` set the path matched by the webhook
+`Ingress`/`HTTPRoute`. Both default to `/`, which sends every path on the host to the
+webhook server. Set them to `/webhook` (or your own prefix) to expose only the webhook
+endpoints. The value is normalized: `webhook/` and `/webhook/` both become `/webhook`.
 
 ### Serving webhooks on the UI host
 

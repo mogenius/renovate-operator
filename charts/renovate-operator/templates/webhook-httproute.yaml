@@ -34,7 +34,7 @@ spec:
     - matches:
         - path:
             type: PathPrefix
-            value: /
+            value: {{ include "renovate-operator.webhookPath" .Values.webhook.route.path }}
       backendRefs:
         - name: {{ include "renovate-operator.fullname" . }}
           port: {{ .Values.webhook.port }}

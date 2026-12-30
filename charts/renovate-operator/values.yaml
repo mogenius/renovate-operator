@@ -194,6 +194,8 @@ webhook:
     ingressClassName: "nginx"
     # -- the host the ingress should lsiten for
     host: ~
+    # -- path to match on the webhook ingress, e.g. "/webhook" to expose only the webhook endpoints; "/" exposes every path on the host
+    path: "/"
     # -- tls configuration to be applied on the ingress
     tls: []
       # - hosts:
@@ -221,6 +223,8 @@ webhook:
     kind: Service
     # -- weight to place on the HTTPRoute
     weight: 1
+    # -- path to match on the default rule of the webhook HTTPRoute, e.g. "/webhook" to expose only the webhook endpoints; "/" exposes every path on the host
+    path: "/"
     # -- Any custom rules you want to specify
     additionalRules: []
       # - timeouts:

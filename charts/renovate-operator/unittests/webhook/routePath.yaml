@@ -1,0 +1,66 @@
+chart:
+  appVersion: 0.1.0
+  version: 0.1.0
+suite: Webhook HTTPRoute path
+release:
+  name: renovate-operator-unittest
+  namespace: testing
+templates:
+- templates/webhook-httproute.yaml
+tests:
+- it: Webhook HTTPRoute uses the root path by default
+  set:
+    webhook.enabled: true
+    webhook.route.enabled: true
+  asserts:
+  - equal:
+      path: spec.rules[0].matches[0].path.value
+      value: /
+
+- it: Webhook HTTPRoute uses the configured path
+  set:
+    webhook.enabled: true
+    webhook.route.enabled: true
+    webhook.route.path: /webhook
+  asserts:
+  - equal:
+      path: spec.rules[0].matches[0].path.value
+      value: /webhook
+
+- it: Webhook HTTPRoute normalizes the configured path
+  set:
+    webhook.enabled: true
+    webhook.route.enabled: true
+    webhook.route.path: /webhook/
+  asserts:
+  - equal:
+      path: spec.rules[0].matches[0].path.value
+      value: /webhook
+
+- it: Webhook HTTPRoute keeps additionalRules and applies the path to the default rule
+  set:
+    webhook.enabled: true
+    webhook.route.enabled: true
+    webhook.route.path: /webhook
+    webhook.route.additionalRules:
+    - matches:
+      - path:
+          type: Exact
+          value: /webhook/v1/schedule
+  asserts:
+  - equal:
+      path: spec.rules[0].matches[0].path.value
+      value: /webhook/v1/schedule
+  - equal:
+      path: spec.rules[1].matches[0].path.value
+      value: /webhook
+
+- it: Webhook HTTPRoute does not use the UI basePath
+  set:
+    basePath: /renovate
+    webhook.enabled: true
+    webhook.route.enabled: true
+  asserts:
+  - equal:
+      path: spec.rules[0].matches[0].path.value
+      value: /

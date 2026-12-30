@@ -73,6 +73,20 @@ Returns an empty string when no base path is configured.
 {{- end -}}
 
 {{/*
+Normalizes a webhook exposure path (webhook.route.path, webhook.ingress.path).
+Trims leading and trailing slashes and puts one leading slash back
+(e.g. "webhook/" -> "/webhook"). An empty value means "/".
+*/}}
+{{- define "renovate-operator.webhookPath" -}}
+{{- $p := . | default "" | trim | trimAll "/" -}}
+{{- if $p -}}
+{{- printf "/%s" $p -}}
+{{- else -}}
+/
+{{- end -}}
+{{- end -}}
+
+{{/*
 Returns the POLICY_ALLOWED_HOSTS value: policy.allowedHosts plus the hostname of
 the operator's own webhook base URL. That URL is chart configuration, so its host
 is an operator-approved destination by construction.
