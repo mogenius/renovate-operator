@@ -20,6 +20,13 @@ func TestCategorizeIssue(t *testing.T) {
 		{"Config validation errors found", api.LogIssueCategoryConfig},
 		{"Repository has invalid config", api.LogIssueCategoryConfig},
 		{"Cannot find preset's package (github>acme/renovate-presets)", api.LogIssueCategoryConfig},
+		{"Invalid configuration option: packageRules[0].foo", api.LogIssueCategoryConfig},
+		{"Invalid configuration option: packageRules[0].lookupName", api.LogIssueCategoryConfig},
+		{"Error parsing renovate.json", api.LogIssueCategoryConfig},
+		{"Error parsing renovate.json5", api.LogIssueCategoryConfig},
+		{"Error migrating config", api.LogIssueCategoryConfig},
+		{"Configuration Warning", api.LogIssueCategoryConfig},
+		{"Error setting hostRule from config", api.LogIssueCategoryConfig},
 		// deprecation, including deprecations that name the config
 		{"Updating multiple npm lock files is deprecated and support will be removed in future versions.", api.LogIssueCategoryDeprecation},
 		{"Config option fileMatch is deprecated", api.LogIssueCategoryDeprecation},
@@ -31,21 +38,34 @@ func TestCategorizeIssue(t *testing.T) {
 		{"Registry rate limit reached, retrying", api.LogIssueCategoryPlatform},
 		{"GitHub rate-limit exceeded", api.LogIssueCategoryPlatform},
 		{"Bad credentials", api.LogIssueCategoryPlatform},
+		{"Authentication error - aborting", api.LogIssueCategoryPlatform},
+		{"Bad credentials - aborting", api.LogIssueCategoryPlatform},
+		{"Integration unauthorized - aborting", api.LogIssueCategoryPlatform},
+		{"Rate limit exceeded - aborting", api.LogIssueCategoryPlatform},
 		// lookup
 		{"Package lookup failures", api.LogIssueCategoryLookup},
 		{"Failed to look up npm package @acme/ui", api.LogIssueCategoryLookup},
 		{"Dependency lookup failure for internal/tooling", api.LogIssueCategoryLookup},
 		{"Package file has unsupported registry", api.LogIssueCategoryLookup},
 		{"Datasource error", api.LogIssueCategoryLookup},
+		// lookup wins over words in the package name (review on #809)
+		{"Failed to look up npm package eslint-config-preset", api.LogIssueCategoryLookup},
+		{"Failed to look up npm package js-tokens", api.LogIssueCategoryLookup},
 		// branches and artifacts
 		{"Error updating branch: update failure", api.LogIssueCategoryBranches},
 		{"Branch has been modified externally", api.LogIssueCategoryBranches},
 		{"Artifact update error in package-lock.json", api.LogIssueCategoryBranches},
 		{"Command failed: npm install --package-lock-only", api.LogIssueCategoryBranches},
 		{"Cannot rebase: merge conflict", api.LogIssueCategoryBranches},
+		// package names inside branch names don't decide the category
+		{"Error updating branch renovate/eslint-config-preset-2.x: update failure", api.LogIssueCategoryBranches},
+		{"Branch renovate/js-tokens-4.x has been modified externally", api.LogIssueCategoryBranches},
 		// other
 		{"Ignoring pinned dependency internal/base", api.LogIssueCategoryOther},
 		{"Disk space error", api.LogIssueCategoryOther},
+		{"Disk space error - skipping", api.LogIssueCategoryOther},
+		// a JSON parse error is no authentication problem, however "token" reads
+		{"Unexpected token < in JSON at position 0", api.LogIssueCategoryOther},
 		{"", api.LogIssueCategoryOther},
 	}
 	for _, tt := range tests {
