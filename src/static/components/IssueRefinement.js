@@ -58,6 +58,9 @@ const REPOSITORY_STATES = [
 ];
 const REPOSITORY_STATE_BY_RESULT = {
   "Onboarding": "onboarding",
+  // Renovate's own "onboarding" result (renovatebot/renovate#45531), as operator versions
+  // before the parser recognised it stored it; such a status stays until the project runs again.
+  "onboarding": "onboarding",
   "Onboarding Closed": "onboardingClosed",
   "Disabled": "disabled",
   "No Config": "noConfig",
