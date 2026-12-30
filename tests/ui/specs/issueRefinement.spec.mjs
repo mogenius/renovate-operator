@@ -163,6 +163,31 @@ test.describe("With Issues refinement", () => {
     expect(dashboard.currentQuery().has("issues")).toBe(false);
   });
 
+  test("chip counts stay within the search", async ({ dashboard }) => {
+    await openWithIssues(dashboard);
+    const lookupWithoutSearch = await dashboard.issueRefinementChipCount("Lookup failures");
+
+    await dashboard.searchInput.fill("completed-with");
+
+    // the search leaves fewer lookup projects, and the chip says so before it is clicked
+    await expect.poll(() => dashboard.issueRefinementChipCount("Lookup failures")).toBeLessThan(lookupWithoutSearch);
+    const lookupWithinSearch = await dashboard.issueRefinementChipCount("Lookup failures");
+    await dashboard.issueRefinementChip("Lookup failures").click();
+    await expect.poll(async () => (await dashboard.projectNamesInJob(JOB)).length).toBe(lookupWithinSearch);
+    expect(await dashboard.projectNamesInJob(JOB)).toEqual(
+      expect.arrayContaining(["acme/completed-with-warnings", "acme/completed-with-truncated-detail"]),
+    );
+  });
+
+  test("a search matching the job name keeps every project in the chip counts", async ({ dashboard }) => {
+    await openWithIssues(dashboard);
+    const lookupWithoutSearch = await dashboard.issueRefinementChipCount("Lookup failures");
+
+    await dashboard.searchInput.fill(JOB);
+
+    await expect.poll(() => dashboard.issueRefinementChipCount("Lookup failures")).toBe(lookupWithoutSearch);
+  });
+
   test("the banner says what the list is narrowed to", async ({ dashboard }) => {
     await openWithIssues(dashboard, { issues: "platform", severity: "error" });
 
