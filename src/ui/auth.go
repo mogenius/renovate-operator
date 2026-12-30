@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -289,7 +290,7 @@ func (b *baseAuth) authMiddleware(next http.Handler) http.Handler {
 			}
 			// UI requests get redirected to login
 			b.logger.Info("redirecting to login", "path", path)
-			http.Redirect(w, r, withBase("/auth/login"), http.StatusFound)
+			http.Redirect(w, r, loginURLReturningTo(r), http.StatusFound)
 			return
 		}
 
@@ -354,7 +355,8 @@ func (b *baseAuth) buildCompleteURL(ctx context.Context, email, name string, opt
 }
 
 // handleComplete reads the encrypted session token from the URL query parameter,
-// validates it, sets the session cookie, and redirects to /.
+// validates it, sets the session cookie, and redirects to the page the login was
+// started from.
 // This handler is called on a separate first-party request (not the OAuth
 // callback), so reverse proxies won't strip the Set-Cookie header.
 func (b *baseAuth) handleComplete(w http.ResponseWriter, r *http.Request) {
@@ -455,9 +457,11 @@ func (b *baseAuth) handleComplete(w http.ResponseWriter, r *http.Request) {
 		SameSite: http.SameSiteLaxMode,
 	})
 
+	b.clearReturnPage(w)
+
 	b.logger.Info("session cookie set via /auth/complete", "email", logEmail, "secure", secure, "cookieLen", len(freshCookie))
 
-	err := writeCallbackRedirect(w, withBase("/"))
+	err := writeCallbackRedirect(w, rememberedReturnPage(r))
 	if err != nil {
 		b.logger.Error(err, "failed to write callback redirect response")
 	}
@@ -663,7 +667,7 @@ func writeCallbackRedirect(w http.ResponseWriter, target string) error {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, err := fmt.Fprintf(w, `<!DOCTYPE html><html><head><meta http-equiv="refresh" content="0;url=%s"></head>`+
-		`<body>Redirecting...</body></html>`, target)
+		`<body>Redirecting...</body></html>`, html.EscapeString(target))
 	return err
 }
 

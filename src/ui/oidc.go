@@ -192,6 +192,7 @@ func (o *OIDCAuth) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
+	o.rememberReturnPage(w, r)
 	var authOpts []oauth2.AuthCodeOption
 	if o.pkceEnabled {
 		verifier := oauth2.GenerateVerifier()
