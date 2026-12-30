@@ -168,6 +168,13 @@ func TestParseRenovateLogsConfigDetection(t *testing.T) {
 			logs:         `{"level": 30,"repository": "Sandbox/Renovate-Operator-Tests","cloned": true,"status": "onboarding","enabled": true,"onboarded": false,"msg": "Repository finished"}`,
 			configStatus: new("Onboarding"),
 		},
+		{
+			// Renovate since renovatebot/renovate#45531 reports the onboarding run as a result
+			// too; it must land on the same value as the result-less form above.
+			name:         "onboarding pr open, reported as result by newer Renovate",
+			logs:         `{"level": 30,"repository": "Sandbox/Renovate-Operator-Tests","cloned": true,"result": "onboarding","status": "onboarding","enabled": true,"onboarded": false,"msg": "Repository finished"}`,
+			configStatus: new("Onboarding"),
+		},
 	}
 
 	for _, tt := range tests {
