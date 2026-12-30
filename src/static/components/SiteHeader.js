@@ -24,7 +24,9 @@ function SiteHeader({ version, authInfo, children, hasBottomMargin = true }) {
     // page renders and offers the way to gain more than read access.
     authEnabled && (
       <a
-        href={`${base}/auth/login`}
+        href={window.AuthUtils.loginUrl()}
+        // Refreshed on click: filtering changes the URL without rendering this link again.
+        onClick={(event) => { event.currentTarget.href = window.AuthUtils.loginUrl(); }}
         className="px-2 py-1.5 sm:px-3 sm:py-2 rounded-lg border border-gray-300 dark:border-slate-600 hover:bg-gray-100 dark:hover:bg-slate-700 transition-all text-gray-700 dark:text-slate-200 text-xs sm:text-sm font-medium"
       >
         Sign in

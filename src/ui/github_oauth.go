@@ -68,6 +68,7 @@ func (g *GitHubOAuth) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
+	g.rememberReturnPage(w, r)
 	authURL := g.oauth2Config.AuthCodeURL(state)
 	g.logger.Info("redirecting to GitHub", "url", authURL)
 	http.Redirect(w, r, authURL, http.StatusFound)

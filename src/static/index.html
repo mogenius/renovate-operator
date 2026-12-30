@@ -35,6 +35,7 @@
       };
     </script>
     <script src="js/theme-utils.js"></script>
+    <script src="js/auth-utils.js"></script>
     <script src="js/floating-utils.js"></script>
     <script src="js/babel.min.js"></script>
     <script src="js/babel-config.js"></script>
@@ -639,7 +640,7 @@
       const authFetch = async (url, options = {}) => {
         const response = await fetch(withBase(url), options);
         if (response.status === 401) {
-          window.location.href = BASE + "/auth/login";
+          window.location.href = window.AuthUtils.loginUrl();
           throw new Error("Unauthorized");
         }
         return response;

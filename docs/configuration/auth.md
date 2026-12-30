@@ -145,6 +145,12 @@ The operator requests the `read:user` and `user:email` scopes, plus `read:org` w
 
 ---
 
+## Returning to the Requested Page
+
+After signing in, visitors land on the page they opened, including its filters, so a bookmark such as `/?filter=failed` works without an active session. The logs page does not start the login by itself; its **Sign in** button leads back to the same logs. Only the UI's own pages are accepted as a target; anything else leads to the dashboard. The page is remembered in a cookie for 5 minutes, so a login that takes longer has to be started again.
+
+---
+
 ## Session Security
 
 Sessions expire after **24 hours** by default. The lifetime can be changed with `auth.sessionDuration` (a Go duration, e.g. `168h` for 7 days):
