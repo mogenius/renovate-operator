@@ -1,0 +1,52 @@
+chart:
+  appVersion: 0.1.0
+  version: 0.1.0
+suite: Webhook exposure paths
+release:
+  name: renovate-operator-unittest
+  namespace: testing
+templates:
+- templates/webhook-ingress.yaml
+tests:
+- it: Webhook ingress uses the root path by default
+  set:
+    webhook.enabled: true
+    webhook.ingress.enabled: true
+    webhook.ingress.host: webhook.example.com
+  asserts:
+  - equal:
+      path: spec.rules[0].http.paths[0].path
+      value: /
+
+- it: Webhook ingress uses the configured path
+  set:
+    webhook.enabled: true
+    webhook.ingress.enabled: true
+    webhook.ingress.host: webhook.example.com
+    webhook.ingress.path: /webhook
+  asserts:
+  - equal:
+      path: spec.rules[0].http.paths[0].path
+      value: /webhook
+
+- it: Webhook ingress normalizes the configured path
+  set:
+    webhook.enabled: true
+    webhook.ingress.enabled: true
+    webhook.ingress.host: webhook.example.com
+    webhook.ingress.path: webhook/
+  asserts:
+  - equal:
+      path: spec.rules[0].http.paths[0].path
+      value: /webhook
+
+- it: Webhook ingress does not use the UI basePath
+  set:
+    basePath: /renovate
+    webhook.enabled: true
+    webhook.ingress.enabled: true
+    webhook.ingress.host: webhook.example.com
+  asserts:
+  - equal:
+      path: spec.rules[0].http.paths[0].path
+      value: /

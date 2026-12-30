@@ -19,7 +19,7 @@ spec:
     - host: {{ .Values.webhook.ingress.host }}
       http:
         paths:
-          - path: /
+          - path: {{ include "renovate-operator.webhookPath" .Values.webhook.ingress.path }}
             pathType: Prefix
             backend:
               service:

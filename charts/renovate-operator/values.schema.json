@@ -139,6 +139,86 @@
           }
         }
       }
+    },
+    "webhookIngress": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "ingressClassName": { "type": ["string", "null"] },
+        "host": { "type": ["string", "null"] },
+        "tls": {
+          "type": ["array", "null"],
+          "items": {
+            "type": "object",
+            "properties": {
+              "hosts": { "type": "array", "items": { "type": "string" } },
+              "secretName": { "type": "string" }
+            }
+          }
+        },
+        "labels": { "$ref": "#/$defs/stringMap" },
+        "annotations": { "$ref": "#/$defs/stringMap" },
+        "path": { "type": "string" }
+      }
+    },
+    "webhookHttpRoute": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "path": { "type": "string" },
+        "annotations": { "$ref": "#/$defs/stringMap" },
+        "labels": { "$ref": "#/$defs/stringMap" },
+        "hostnames": {
+          "type": ["array", "null"],
+          "items": { "type": "string" }
+        },
+        "parentRefs": {
+          "type": ["array", "null"],
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "namespace": { "type": "string" },
+              "group": { "type": "string" },
+              "kind": { "type": "string" },
+              "sectionName": { "type": "string" },
+              "port": { "type": "integer" }
+            },
+            "required": ["name"]
+          }
+        },
+        "group": { "type": "string" },
+        "kind": { "type": "string" },
+        "weight": { "type": "integer" },
+        "additionalRules": { "$ref": "#/$defs/objectList" },
+        "listenerset": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "labels": { "$ref": "#/$defs/stringMap" },
+            "annotations": { "$ref": "#/$defs/stringMap" },
+            "parentRef": { "type": "object" },
+            "listenerName": { "type": "string" },
+            "port": { "type": "integer" },
+            "protocol": { "type": "string", "enum": ["HTTP", "HTTPS", "TLS"] },
+            "hostname": { "type": "string" },
+            "tls": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "mode": { "type": "string", "enum": ["Terminate", "Passthrough"] },
+                "secretName": { "type": "string" }
+              }
+            },
+            "allowedRoutes": { "type": "object" },
+            "listeners": { "$ref": "#/$defs/objectList" }
+          }
+        }
+      }
     }
   },
   "properties": {
@@ -252,8 +332,8 @@
         },
         "baseUrl": { "type": "string" },
         "baseUrlScheme": { "$ref": "#/$defs/scheme" },
-        "ingress": { "$ref": "#/$defs/ingress" },
-        "route": { "$ref": "#/$defs/httpRoute" }
+        "ingress": { "$ref": "#/$defs/webhookIngress" },
+        "route": { "$ref": "#/$defs/webhookHttpRoute" }
       }
     },
     "auth": {
