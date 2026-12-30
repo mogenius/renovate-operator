@@ -252,6 +252,11 @@ func ParseRenovateLogs(logs string) *LogParseResult {
 					result.RenovateResultStatus = new("Onboarding Closed")
 				case "disabled-no-config":
 					result.RenovateResultStatus = new("No Config")
+				case "onboarding":
+					// Renovate reports this result since renovatebot/renovate#45531 (Aug 2026);
+					// before that an onboarding run had no result and only status "onboarding",
+					// handled below. Both mean the same, so both store "Onboarding".
+					result.RenovateResultStatus = new("Onboarding")
 				default:
 					if finished.Result == "" {
 						switch finished.Status {
