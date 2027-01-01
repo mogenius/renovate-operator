@@ -82,10 +82,17 @@ func (s *scheduler) Stop() {
 	s.cronManager.Stop()
 }
 
-// scheduleName builds the internal schedule key from a RenovateJob's namespace and
-// name. It matches RenovateJob.Fullname() ("${name}-${namespace}") so the health-map
-// key and cron registration are unchanged from earlier behavior.
+// scheduleName builds the key a RenovateJob's schedule is registered under, also used
+// in the health map. Kubernetes names cannot contain a slash, so two different jobs
+// never share a key.
 func scheduleName(namespace, job string) string {
+	return namespace + "/" + job
+}
+
+// hashSeed is the seed for H expressions. It must stay equal to RenovateJob.Fullname(),
+// which the UI passes to GetNextRunOnSchedule; changing it would also move the run
+// times of existing jobs. Two jobs sharing a seed is harmless.
+func hashSeed(namespace, job string) string {
 	return job + "-" + namespace
 }
 
@@ -94,7 +101,8 @@ func (s *scheduler) AddSchedule(expr string, namespace, job string, fn func() er
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	name := scheduleName(namespace, job)
-	sched, err := s.hashParser.ParseWithHashKey(expr, name)
+	seed := hashSeed(namespace, job)
+	sched, err := s.hashParser.ParseWithHashKey(expr, seed)
 	if err != nil {
 		return err
 	}
@@ -106,7 +114,7 @@ func (s *scheduler) AddSchedule(expr string, namespace, job string, fn func() er
 		entryId:  id,
 		schedule: expr,
 	}
-	nextRun := s.GetNextRunOnSchedule(expr, name)
+	nextRun := s.GetNextRunOnSchedule(expr, seed)
 	// setting health status
 	s.health.SetSchedulerHealth(func(e *health.SchedulerHealth) *health.SchedulerHealth {
 		e.Scheduler[name] = health.SingleSchedulerHealth{
@@ -172,18 +180,19 @@ func (s *scheduler) execute(key string, schedule string, ns, job string, fn func
 	return func() {
 		// fn reports how the run went, see runResult; a panic counts as an error too.
 		ctx := context.Background()
+		seed := hashSeed(ns, job)
 
 		s.health.SetSchedulerHealth(func(e *health.SchedulerHealth) *health.SchedulerHealth {
 			e.Scheduler[key] = health.SingleSchedulerHealth{
 				Name:      key,
-				NextRun:   s.GetNextRunOnSchedule(schedule, key),
+				NextRun:   s.GetNextRunOnSchedule(schedule, seed),
 				Schedule:  schedule,
 				IsRunning: true,
 			}
 			return e
 		})
 
-		nextRun := s.GetNextRunOnSchedule(schedule, key)
+		nextRun := s.GetNextRunOnSchedule(schedule, seed)
 		defer s.health.SetSchedulerHealth(func(e *health.SchedulerHealth) *health.SchedulerHealth {
 			e.Scheduler[key] = health.SingleSchedulerHealth{
 				Name:      key,

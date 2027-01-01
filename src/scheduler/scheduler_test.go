@@ -52,7 +52,7 @@ func TestAddSchedule(t *testing.T) {
 
 	// Verify schedule was added to health
 	hc := h.GetHealth()
-	if _, exists := hc.Scheduler.Scheduler["test-schedule"]; !exists {
+	if _, exists := hc.Scheduler.Scheduler["schedule/test"]; !exists {
 		t.Error("Schedule should be present in health check")
 	}
 }
@@ -100,7 +100,7 @@ func TestAddScheduleReplaceExisting(t *testing.T) {
 	}
 
 	// Verify the schedule was updated
-	schedule := hc.Scheduler.Scheduler["test-replace"]
+	schedule := hc.Scheduler.Scheduler["replace/test"]
 	if schedule.Schedule != "*/2 * * * *" {
 		t.Errorf("Schedule should be updated to '*/2 * * * *', got %q", schedule.Schedule)
 	}
@@ -120,7 +120,7 @@ func TestRemoveSchedule(t *testing.T) {
 
 	// Verify schedule exists
 	hc := h.GetHealth()
-	if _, exists := hc.Scheduler.Scheduler["test-remove"]; !exists {
+	if _, exists := hc.Scheduler.Scheduler["remove/test"]; !exists {
 		t.Fatal("Schedule should exist before removal")
 	}
 
@@ -129,7 +129,7 @@ func TestRemoveSchedule(t *testing.T) {
 
 	// Verify schedule was removed
 	hc = h.GetHealth()
-	if _, exists := hc.Scheduler.Scheduler["test-remove"]; exists {
+	if _, exists := hc.Scheduler.Scheduler["remove/test"]; exists {
 		t.Error("Schedule should be removed from health check")
 	}
 
@@ -178,7 +178,7 @@ func TestScheduleExecution(t *testing.T) {
 	// Testing actual execution would require waiting up to a minute, which is too long for unit tests
 	// Verify schedule exists in health
 	hc := h.GetHealth()
-	if _, exists := hc.Scheduler.Scheduler["test-exec"]; !exists {
+	if _, exists := hc.Scheduler.Scheduler["exec/test"]; !exists {
 		t.Error("Schedule should be present in health check")
 	}
 }
@@ -207,7 +207,7 @@ func TestAddScheduleHashedCron(t *testing.T) {
 			}
 
 			hc := h.GetHealth()
-			entry, exists := hc.Scheduler.Scheduler["my-job-default"]
+			entry, exists := hc.Scheduler.Scheduler["default/my-job"]
 			if !exists {
 				t.Fatal("schedule not found in health check")
 			}
@@ -378,7 +378,7 @@ func TestExecuteCountsRunsByResult(t *testing.T) {
 
 	s := NewScheduler(testLogger, health.NewHealthCheck()).(*scheduler)
 	for _, err := range []error{nil, ErrSkipped, fmt.Errorf("suspended: %w", ErrSkipped), errors.New("boom")} {
-		s.execute("runs-job-runs-ns", "* * * * *", "runs-ns", "runs-job", func() error { return err })()
+		s.execute("runs-ns/runs-job", "* * * * *", "runs-ns", "runs-job", func() error { return err })()
 	}
 
 	for result, want := range map[string]float64{"success": 1, "skipped": 2, "error": 1} {
@@ -409,4 +409,98 @@ func scheduleRuns(t *testing.T, reg prometheus.Gatherer, namespace, job, result 
 		}
 	}
 	return 0
+}
+
+// Job "a-b" in namespace "c" and job "a" in namespace "b-c" are different
+// RenovateJobs, so each must keep its own schedule.
+func TestSchedulesOfDifferentJobsDoNotCollide(t *testing.T) {
+	tests := []struct {
+		name                  string
+		firstExpr, secondExpr string
+	}{
+		{name: "same expression", firstExpr: "0 1 * * *", secondExpr: "0 1 * * *"},
+		{name: "different expressions", firstExpr: "0 1 * * *", secondExpr: "0 2 * * *"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := health.NewHealthCheck()
+			s := NewScheduler(testLogger, h).(*scheduler)
+			runs := make(map[string]int)
+
+			if err := s.AddScheduleReplaceExisting(tt.firstExpr, "c", "a-b", func() error { runs["c/a-b"]++; return nil }); err != nil {
+				t.Fatalf("AddScheduleReplaceExisting: %v", err)
+			}
+			if err := s.AddScheduleReplaceExisting(tt.secondExpr, "b-c", "a", func() error { runs["b-c/a"]++; return nil }); err != nil {
+				t.Fatalf("AddScheduleReplaceExisting: %v", err)
+			}
+
+			entries := s.cronManager.Entries()
+			if len(entries) != 2 {
+				t.Fatalf("expected 2 registered schedules, got %d", len(entries))
+			}
+			for _, entry := range entries {
+				entry.Job.Run()
+			}
+			for key, expr := range map[string]string{"c/a-b": tt.firstExpr, "b-c/a": tt.secondExpr} {
+				if runs[key] != 1 {
+					t.Errorf("expected %s to run once, got %d", key, runs[key])
+				}
+				if got := h.GetHealth().Scheduler.Scheduler[key].Schedule; got != expr {
+					t.Errorf("health schedule of %s = %q, want %q", key, got, expr)
+				}
+			}
+		})
+	}
+}
+
+func TestRemoveScheduleKeepsOtherJobs(t *testing.T) {
+	h := health.NewHealthCheck()
+	s := NewScheduler(testLogger, h).(*scheduler)
+	keptRuns := 0
+
+	if err := s.AddScheduleReplaceExisting("0 1 * * *", "c", "a-b", func() error { keptRuns++; return nil }); err != nil {
+		t.Fatalf("AddScheduleReplaceExisting: %v", err)
+	}
+	if err := s.AddScheduleReplaceExisting("0 1 * * *", "b-c", "a", func() error { return nil }); err != nil {
+		t.Fatalf("AddScheduleReplaceExisting: %v", err)
+	}
+
+	s.RemoveSchedule("b-c", "a")
+
+	entries := s.cronManager.Entries()
+	if len(entries) != 1 {
+		t.Fatalf("expected 1 registered schedule, got %d", len(entries))
+	}
+	entries[0].Job.Run()
+	if keptRuns != 1 {
+		t.Errorf("expected the remaining schedule to belong to c/a-b, it ran %d times", keptRuns)
+	}
+	if _, exists := h.GetHealth().Scheduler.Scheduler["c/a-b"]; !exists {
+		t.Error("expected c/a-b to stay in the health check")
+	}
+}
+
+// The UI computes the next run with RenovateJob.Fullname() ("${name}-${namespace}") as
+// the key, so the scheduler has to seed H expressions with the same value.
+func TestHashedCronIsSeededWithFullname(t *testing.T) {
+	h := health.NewHealthCheck()
+	s := NewScheduler(testLogger, h).(*scheduler)
+
+	if err := s.AddSchedule("H H * * *", "default", "my-job", func() error { return nil }); err != nil {
+		t.Fatalf("AddSchedule: %v", err)
+	}
+
+	want := s.GetNextRunOnSchedule("H H * * *", "my-job-default")
+	if got := s.cronManager.Entries()[0].Schedule.Next(time.Now()); !got.Equal(want) {
+		t.Errorf("registered next run = %v, want %v", got, want)
+	}
+	healthNextRun := func() time.Time { return h.GetHealth().Scheduler.Scheduler["default/my-job"].NextRun }
+	if got := healthNextRun(); !got.Equal(want) {
+		t.Errorf("health next run after adding = %v, want %v", got, want)
+	}
+	s.cronManager.Entries()[0].Job.Run()
+	if got := healthNextRun(); !got.Equal(want) {
+		t.Errorf("health next run after a run = %v, want %v", got, want)
+	}
 }
